@@ -1,0 +1,25 @@
+{
+  "name": "photobridge-stage-b",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test --test-concurrency=1 rehearsal.test.ts",
+    "service": "tsx service.ts",
+    "service:signin": "tsx service.ts --signin",
+    "charts": "tsx build-charts.ts",
+    "regions": "tsx build-regions.ts",
+    "score": "tsx score.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/client": "2.6.0",
+    "@modelcontextprotocol/node": "2.1.3",
+    "@modelcontextprotocol/server": "2.6.0",
+    "@types/node": "26.6.12",
+    "jose": "6.3.1",
+    "sharp": "0.35.6",
+    "tsx": "4.23.16",
+    "typescript": "7.0.2",
+    "zod": "4.6.7"
+  }
+}

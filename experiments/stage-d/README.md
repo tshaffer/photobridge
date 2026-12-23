@@ -1,0 +1,33 @@
+# Stage D experiments
+
+The experimental service for repeating real editing sessions with ChatGPT. Instructions: [docs/STAGE_D_INSTRUCTIONS.md](../../docs/STAGE_D_INSTRUCTIONS.md).
+
+| File | What it is |
+|---|---|
+| `guard.ts` | The delayed-command safeguard. Every Photoshop edit carries document identity, expected history state, expiry and an operation ID, all checked inside Photoshop. One edit at a time; editing blocked after a timeout until the outcome is known; verified afterwards |
+| `sidecar.ts` | Edits the Camera Raw sidecar in place (sliders, geometry), so manual Camera Raw changes are kept |
+| `session.ts` | The session: RAW revisions, renders and previews, the explicit Photoshop transition, masks, local adjustments, DustMagic handoff, undo, export and verification |
+| `tools.ts` | The MCP tools (21), narrowly scoped |
+| `service.ts`, `signin.ts`, `start-tunnel.sh` | The service, always behind the throwaway local sign-in, and the tunnel. Adapted from Stage B |
+| `setup.ts` | Makes a session: a read-only ARW copy and SlideScan's starting sidecar. Refuses any other sidecar content and reused names |
+| `safeguard.ts` | Safeguard tests with Photoshop busy (unattended) |
+| `safeguard-dialog.ts` | Safeguard test with a dialog open (needs Ted) |
+| `rehearse.ts` | Runs a whole session through the tools locally, only on a `rehearsal-*` session |
+| `probe-sidecar.ts` | Checks that Camera Raw applies sliders added to SlideScan's minimal sidecar |
+
+Sessions live in `~/PhotoBridgeTrials/stage-d/<session>/`:
+
+| Folder or file | Contents |
+|---|---|
+| `work/` | The ARW copy, its sidecar and the working PSD |
+| `before/` | Comparison renders |
+| `previews/` | Every image sent to ChatGPT |
+| `dustmagic/` | Handoff TIFFs |
+| `out/` | Final JPEGs |
+| `state.json` | The session's state |
+
+`active.json` names the session the service uses. Records are in `log/`.
+
+## Timing
+
+`npx tsx timing.ts <session>` splits a session's time into PhotoBridge processing, ChatGPT, and Ted (after each `waiting_for_ted` call, by kind). `timing-test.mts` checks the tool on a scratch copy (run with `STAGE_D_DIR` set to it).

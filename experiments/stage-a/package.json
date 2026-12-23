@@ -1,0 +1,20 @@
+{
+  "name": "photobridge-stage-a",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test --test-concurrency=1 t1.test.ts e7.test.ts e1a.test.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/client": "2.6.0",
+    "@modelcontextprotocol/node": "2.1.3",
+    "@modelcontextprotocol/server": "2.6.0",
+    "@types/node": "26.6.12",
+    "jose": "6.3.1",
+    "sharp": "0.35.6",
+    "tsx": "4.23.16",
+    "typescript": "7.0.2",
+    "zod": "4.6.7"
+  }
+}
