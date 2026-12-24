@@ -1123,3 +1123,22 @@ Found by the tests above. A document opened while Photoshop is hidden **and has 
 - **`pbOpen()`** in `guard.ts`: after an error from `app.open`, accepts only a document that wasn't open before and has exactly the requested file. Any other error is passed on.
 
 **Tests after both changes (one approval, first picture), from an empty hidden Photoshop:** delivery-ps-test slide and photo, sitting-test with Photoshop 82/82, object-test (stand-in, nothing uploaded), delivery-test 36/36, failure-test 22/22, selfcheck-test 23/23.
+
+## JPEG sources: a way that works (tested 24 December 2026, not built)
+Ted decided not to build this yet. Tested on disposable copies of **one** photo (iPhone 6, 3264 × 2448, orientation 6), with exposure +1.00, warmth +30 and a crop, opened with `CameraRAWOpenOptions`:
+
+| Source given to Camera Raw | Settings applied? |
+|---|---|
+| JPEG with a separate `.xmp` | No |
+| JPEG with the settings embedded (whole XMP packet, or as tags with exiftool) | No |
+| TIFF copy, with a separate `.xmp` or embedded tags | No |
+| **HEIC copy with a separate `.xmp`** | **Yes: exposure and crop both took effect** |
+
+- **Conversion:** `sips -s format heic -s formatOptions 100`. The orientation (6) and stored width stayed the same; capture date, camera and GPS carried over.
+- **Loss,** HEIC copy against the JPEG's own pixels: 0.12 of 255 on average, 99.9% of values within 8. For comparison, re-saving as JPEG 4:4:4: quality 100 gives 0.17 (within 2), quality 95 gives 0.25 (within 4). So the average is lower, but the largest differences are bigger.
+- **Size:** 323 KB JPEG, 2,305 KB HEIC.
+- **Demand:** 26 of the 94 pictures in the Edit Queue manifest that day were JPEGs.
+
+**To build it:** make the HEIC copy at session start and check it against the JPEG; have the safety checks and delivery record follow the original JPEG as well as the copy; accept JPEGs in `setup.ts` and `sitting.ts`; check that Tedography's import accepts the result.
+
+**Not tested:** other orientations (including mirrored), other cameras, scans, black-and-white, CMYK, other color profiles (Display P3, Adobe RGB), very large files, and a whole session through to delivery.
