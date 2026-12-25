@@ -72,7 +72,8 @@ export interface State {
   target?: { kind: 'slide'; batchDir: string; workXmp: string; workXmpSha: string } | { kind: 'photo'; working: string; preparedName?: string; assetId?: string };
   /** A delivery in progress: what has been written so far. Left in place if delivery fails or the process dies, so a retry is refused. */
   delivering?: { code: string; at: string; placed: Placed[] } | null;
-  pending?: { code: string; jpg: string; jpgSha: string; psd: string | null; psdSha: string | null; rev: number; psState: string | null; at: string; framing?: FramingReport | null } | null;
+  pending?: { code: string; jpg: string; jpgSha: string; psd: string | null; psdSha: string | null; rev: number; psState: string | null; at: string; framing?: FramingReport | null;
+    /** Issued in a batch while Ted was away: not told to anyone, and refused, until the comparison has been opened for him. */ held?: boolean } | null;
   delivered?: { at: string; code: string; files: Placed[]; record: string } | null;
   closed?: { at: string; outcome: 'no_edit' | 'cancelled'; reason: string } | null;
   /** Change B: set aside to finish later (the PSD saved, any approval code cancelled). Cleared when resumed. */
@@ -1031,11 +1032,21 @@ export class Session {
     this.s.pending = { code, jpg: r.jpg, jpgSha: sha(r.jpg), psd: r.psd, psdSha: r.psd ? sha(r.psd) : null, rev: this.s.rev, psState: this.s.ps?.state ?? null, at: new Date().toISOString(), framing: fr };
     this.save();
     record('deliveries.jsonl', { session: this.s.name, event: 'code issued', code, jpg: this.s.pending.jpgSha, psd: this.s.pending.psdSha, framing: fr });
+    return `${r.report}\nJPEG against the flattened document: ${diff.toFixed(2)} levels on average (JPEG compression).\n${frText}${this.approvalText(fr ? '' : frText)}`;
+  }
+  /** What ChatGPT shows Ted with an approval code. */
+  approvalText(framingProblem = ''): string {
+    const t = this.s.target!, code = this.s.pending!.code;
     const where = t.kind === 'slide'
       ? `the JPEG and the master PSD into ${t.batchDir}, and your Camera Raw settings into the slide's working sidecar if it is still as SlideScan prepared it. Ted then uses Use Finished Edit as Display… → Replace in Tedography.`
       : `the master PSD and settings into ${path.join(roots().masters, 'Digital Photos', t.working)}, then the JPEG into ${roots().returned} as ${names.photoJpg(t.working)(1)} (or the next free version). Ted then uses Import Edited Files in Tedography.`;
     const gen = this.s.removals?.length ? `\nGENERATED CONTENT: ${this.s.removals.map((x) => `"${x.name}"`).join(', ')} removed with Adobe Generative Fill, as Ted approved. Say so in what you show Ted.` : '';
-    return `${r.report}${gen}\nJPEG against the flattened document: ${diff.toFixed(2)} levels on average (JPEG compression).\n${frText}\nInclude this framing in what you show Ted, with your reason for any crop (or for leaving the framing as it is).\n\nAPPROVAL CODE: ${code}\nIn ONE message, show Ted the result (what you changed, how to flip through the comparison in Preview) and ask for ONE approval, which accepts the picture and delivers it: he repeats the code ("approve ${code}"). If you offer choices to click, make them "Approve ${code}" and "Make changes". Don't ask separately whether he likes the picture. Delivery would place ${where}\nThe code covers exactly these files: any further edit cancels it, and request_delivery then gives a new one. Call waiting_for_ted now.`;
+    return `${gen}\n${framingProblem ? 'Describe the crop' : 'Include the framing'} in what you show Ted, with your reason for any crop (or for leaving the framing as it is).\n\nAPPROVAL CODE: ${code}\nIn ONE message, show Ted the result (what you changed, how to flip through the comparison in Preview) and ask for ONE approval, which accepts the picture and delivers it: he repeats the code ("approve ${code}"). If you offer choices to click, make them "Approve ${code}" and "Make changes". Don't ask separately whether he likes the picture. Delivery would place ${where}\nThe code covers exactly these files: any further edit cancels it, and request_delivery then gives a new one. Call waiting_for_ted now.`;
+  }
+  /** Batches: the code issued while Ted was away, once the comparison is open for him. */
+  showHeldCode(): string {
+    const p = this.s.pending!; p.held = false; this.save(); record('deliveries.jsonl', { session: this.s.name, event: 'code shown', code: p.code });
+    return `${p.framing ? describeFraming(p.framing) : 'Framing: not measured.'}${this.approvalText(p.framing ? '' : 'x')}`;
   }
   /** Places the approved files. Refuses unless the code matches and nothing changed since it was issued. Never overwrites. */
   async deliver(code: string): Promise<string> {
@@ -1043,6 +1054,7 @@ export class Session {
     const p = this.s.pending, t = this.s.target;
     if (!t) throw new Problem('This session has nowhere to deliver to (not started with start.ts). Nothing was delivered.');
     if (!p) throw new Problem('There is no approval code to deliver: call request_delivery first. Nothing was delivered.');
+    if (p.held) throw new Problem('Ted has not been shown this picture yet, so it cannot be approved. Call batch_next with ted_is_here true when he is back. Nothing was delivered.');
     if (code.trim().toUpperCase() !== p.code) throw new Problem(`That is not the current approval code. Nothing was delivered.`);
     const changed: string[] = [];
     if (!existsSync(p.jpg) || sha(p.jpg) !== p.jpgSha) changed.push('the JPEG');
@@ -1101,22 +1113,28 @@ export class Session {
   /** Neither delivered, closed nor set aside: leaving it for another picture needs Ted's choice. */
   get unfinished() { return !this.s.delivered && !this.s.closed && !this.s.setAside; }
   /** Sets the session aside to finish later: the Photoshop document saved as it is (checked first, as before any edit), any
-   *  approval code cancelled. Refused during DustMagic, an unresolved Photoshop step, or after an interrupted delivery. */
-  async setAside(reason: string): Promise<string> {
+   *  approval code cancelled. Refused during DustMagic, an unresolved Photoshop step, or after an interrupted delivery.
+   *  keepCode (batches): the picture is finished and waits for Ted, so its code is kept, held until he has been shown it. The PSD
+   *  was saved when the code was issued and is not saved again, because the code covers exactly that file. */
+  async setAside(reason: string, keepCode = false): Promise<string> {
     this.finished(); this.noOpenRemoval();
     if (this.s.setAside) return `This session was already set aside (${this.s.setAside.at}).`;
     if (this.s.dustmagic) throw new Problem('DustMagic is open for this picture. When Ted has finished in DustMagic, call dustmagic_finish, then set the session aside. Nothing was changed.');
     if (this.g.outstanding && !(await this.g.reconcile())) throw new Blocked('A previous Photoshop step is still unresolved, so the document cannot be saved safely yet. Try again shortly. Nothing was changed.');
+    const kept = keepCode ? this.s.pending : null;
+    if (keepCode && (!kept || kept.rev !== this.s.rev || kept.psState !== (this.s.ps?.state ?? null) || (kept.psd && (!existsSync(kept.psd) || sha(kept.psd) !== kept.psdSha)))) throw new Problem('The picture is not prepared for approval as it is now: call request_delivery first. Nothing was changed.');
     let saved = '';
-    if (this.s.phase === 'photoshop') {
+    if (kept) { if (this.s.phase === 'photoshop') { await this.currentDoc(); this.s.ps!.savedSha = kept.psdSha!; } kept.held = true; }
+    else if (this.s.phase === 'photoshop') {
       await this.currentDoc(); // the usual checks: open, not on an earlier history step, no hidden layers, no changes outside PhotoBridge
       const ps = this.s.ps!;
       await this.g.act('save PSD to set aside', `var d = docById(${ps.docId}); if (!d || docPath(d) !== ${q(ps.path)}) throw new Error('identity'); app.activeDocument = d;
         if (d.activeHistoryState.name !== ${q(ps.state)}) throw new Error('the document has changes made outside PhotoBridge'); live(); d.save(); return J(true);`, 120);
       ps.savedSha = sha(ps.path); saved = ` The working document ${path.basename(ps.path)} was saved.`;
     }
-    const code = this.s.pending?.code;
-    this.s.pending = null; this.s.setAside = { at: new Date().toISOString(), reason }; this.save();
+    const code = kept ? undefined : this.s.pending?.code;
+    if (!kept) this.s.pending = null;
+    this.s.setAside = { at: new Date().toISOString(), reason }; this.save();
     if (code) record('deliveries.jsonl', { session: this.s.name, event: 'code cancelled', code, reason: 'set aside' });
     record('sessions.jsonl', { session: this.s.name, event: 'set aside', reason, phase: this.s.phase, codeCancelled: code ?? null });
     saved += await this.closeDocument();
@@ -1141,6 +1159,7 @@ export class Session {
         if (r.path !== ps.path) throw new Problem(`Photoshop opened a different file (${r.path}). Nothing more was done; tell Ted.`);
         if (r.unsaved) throw new Problem(`The working PSD is open in Photoshop with unsaved changes that PhotoBridge did not make. Ask Ted what he changed: he can save or revert them, then try again. Nothing was changed.`);
         ps.docId = r.id; ps.state = r.state; ps.index = r.index;
+        if (this.s.pending?.held) { if (this.s.pending.psdSha === h) this.s.pending.psState = r.state; else this.s.pending = null; } // the same file, reopened: its history starts again
         const rem = this.s.removal; // Photoshop or the document was closed meanwhile: is an unsettled removal still in it?
         if (rem) { const has = (await this.g.probe(r.id, 20)).doc!.layers.includes(rem.layer); if (!has || rem.phase !== 'review') { if (has) await this.dropRemovalLayer(rem); this.s.removal = null; notes.push(`The removal "${rem.name}" was not finished when the document was closed, so it is gone; the picture is as it was before it. Propose it again if Ted still wants it.`); record('generative.jsonl', { session: this.s.name, event: 'lost when the document was closed', name: rem.name }); } }
         notes.push(`${r.opened ? 'Reopened' : 'Found'} its working document ${path.basename(ps.path)} in Photoshop${ps.savedSha ? ', exactly as PhotoBridge saved it' : '. PhotoBridge has no fingerprint from setting it aside, so check the preview with Ted before continuing'}. Photoshop's history starts again from here, so undo cannot go back past this point.`);
@@ -1148,7 +1167,7 @@ export class Session {
     }
     const was = this.s.setAside; this.s.setAside = null; this.save();
     record('sessions.jsonl', { session: this.s.name, event: 'resumed', wasSetAside: !!was, phase: this.s.phase });
-    return `Resumed: ${this.s.stem}, ${this.s.phase === 'raw' ? 'RAW' : 'Photoshop'} phase, settings revision ${this.s.rev} (${this.s.revisions[this.s.rev]!.label}).${was ? ` It was set aside ${was.at}${was.reason ? ` ("${was.reason}")` : ''}.` : ''} ${notes.join(' ')}${this.s.pending ? '' : ' No approval code is outstanding: call request_delivery when Ted is happy.'}`.trim();
+    return `Resumed: ${this.s.stem}, ${this.s.phase === 'raw' ? 'RAW' : 'Photoshop'} phase, settings revision ${this.s.rev} (${this.s.revisions[this.s.rev]!.label}).${was ? ` It was set aside ${was.at}${was.reason ? ` ("${was.reason}")` : ''}.` : ''} ${notes.join(' ')}${this.s.pending && !this.s.pending.held ? '' : ' No approval code is outstanding: call request_delivery when Ted is happy.'}`.trim();
   }
 
   /** Closes PhotoBridge's own document in Photoshop when this picture is finished or set aside (Ted's wish, 23 Dec 2026). Only the
@@ -1191,7 +1210,7 @@ export class Session {
     const first = calls[0]?.at;
     return {
       session: this.s.name, picture: this.s.stem, kind: this.s.kind ?? 'slide', phase: this.s.phase,
-      state: this.s.delivered ? `delivered ${this.s.delivered.at} (code ${this.s.delivered.code}); check_import after Ted imports or replaces` : this.s.closed ? `closed (${this.s.closed.outcome})` : this.s.delivering ? 'INTERRUPTED DELIVERY: tell Ted; Claude Code checks it' : this.s.setAside ? `set aside ${this.s.setAside.at}: resume with start_editing` : this.s.pending ? `approval code ${this.s.pending.code} outstanding` : 'editing',
+      state: this.s.delivered ? `delivered ${this.s.delivered.at} (code ${this.s.delivered.code}); check_import after Ted imports or replaces` : this.s.closed ? `closed (${this.s.closed.outcome})` : this.s.delivering ? 'INTERRUPTED DELIVERY: tell Ted; Claude Code checks it' : this.s.setAside ? `set aside ${this.s.setAside.at}: resume with start_editing` : this.s.pending ? this.s.pending.held ? 'prepared for approval; Ted has not seen it yet' : `approval code ${this.s.pending.code} outstanding` : 'editing',
       ...(this.s.note ? { teds_note: this.s.note } : {}),
       ...(notesFor(this.s.name).length ? { notes_from_claude_code: notesFor(this.s.name).map((n) => `${n.at}: ${n.text}`) } : {}),
       raw: { revision: this.s.rev, last_change: this.s.revisions[this.s.rev]!.label, ...this.settings() },

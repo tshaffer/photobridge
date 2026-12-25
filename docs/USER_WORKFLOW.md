@@ -2,7 +2,7 @@
 
 With PhotoBridge, ChatGPT edits a slide or photo in Photoshop on your Mac while you review and approve. Your originals are never changed, and nothing reaches Tedography until you approve it and import it.
 
-Up to date as of 23 December 2026.
+Up to date as of 25 December 2026.
 
 ## At a glance
 
@@ -45,6 +45,37 @@ Only HEIC photos work. JPEGs aren't supported.
 6. In Tedography, choose **Use Finished Edit as Display…**, check the picture and click **Replace**.
 7. Tell ChatGPT "Replaced". PhotoBridge checks everything, and ChatGPT tells you the result.
 
+## Editing several pictures as a batch
+
+ChatGPT does most of the work while you're away, and you review the pictures together when you're back. A batch holds up to 20 pictures, slides and photos mixed if you like. Start with 5 or 6.
+
+**Start it**
+1. Prepare the pictures in Tedography:
+   - **Slides:** select them, right-click one and choose **Prepare … Slides for PhotoBridge…**. When it's done, click **Copy**.
+   - **Photos:** add them to the Edit Queue and click **Export**.
+2. Open PhotoBridge and paste the request into ChatGPT: "Edit these slides as a batch: T001/DSC02595, T001/DSC02596". For photos, name them the same way, or say "Edit everything that's waiting as a batch".
+3. **Slides: stay for the first one.** ChatGPT shows you its color and crop. Say what you'd change, such as "keep the violet cast". It uses that for the others too.
+4. Leave. ChatGPT does the color and crop on the other slides, and edits any photos completely.
+
+**First visit (slides)**
+1. Say "I'm back" or "What's ready?".
+2. For each slide, review the color and crop, then clean it in DustMagic. ChatGPT goes straight on to the next one.
+3. When it says you can go, it finishes the slides without you: shadows, noise and other local corrections.
+
+**Final approvals**
+1. Say "I'm back".
+2. Each finished picture opens in Preview with its own approval code. Reply "approve" and the code, or ask for changes. The next one follows.
+3. In Tedography, **Replace** each slide's display, and import the photos.
+4. Tell ChatGPT "Replaced" or "Imported". It checks them all.
+
+**Good to know**
+- **Nothing is delivered without you.** Each picture needs its own code, and ChatGPT gets the code only when the picture is on your screen.
+- **Say "later"** to put a picture off, or name any picture to work on it by itself.
+- **A picture that can't be done is left out,** and ChatGPT tells you why.
+- **If ChatGPT stops partway,** say "continue the batch". Nothing is lost, even after quitting PhotoBridge.
+- PhotoBridge keeps the Mac awake while ChatGPT works on a batch, for up to half an hour after its last step. Leave the lid open, and PhotoBridge running.
+- A sign-in lasts 4 hours. If it runs out, sign in and say "continue the batch".
+
 ## The approval code
 
 - It stands for the exact files PhotoBridge has prepared and checked. You approve once, and the picture is delivered.
@@ -64,6 +95,9 @@ Only HEIC photos work. JPEGs aren't supported.
 
 | Say | What happens |
 |---|---|
+| "Edit these as a batch: …" | Edits several pictures, mostly while you're away |
+| "I'm back" or "What's ready?" | Shows you the next batch picture that needs you |
+| "Continue the batch" | Goes on without you, if ChatGPT stopped |
 | "What's waiting?" | Lists the pictures you've prepared or exported, and any you've set aside |
 | "Edit IMG_1234" | Starts that picture, or picks it up where you left off |
 | "Set this picture aside" | Saves your work so you can finish later. Nothing is delivered |
@@ -71,7 +105,7 @@ Only HEIC photos work. JPEGs aren't supported.
 | "Leave it as it is" | Ends it as needing no edit. Nothing is delivered |
 | "approve ABCD" | Approves exactly what that code covers |
 
-ChatGPT works on one picture at a time. If you ask for another before finishing, it asks whether to finish, set aside or cancel the current one.
+Outside a batch, ChatGPT works on one picture at a time. If you ask for another before finishing, it asks whether to finish, set aside or cancel the current one.
 
 **Setting a picture aside**
 - You can come back to it another day, even after quitting PhotoBridge.

@@ -205,22 +205,22 @@ export async function checkImport(s: State, originals: string[]): Promise<Import
 /** From Tedography's export or preparation to the import check, from PhotoBridge's own records. */
 export function pictureTiming(s: State, importedAt: string | null): { text: string; row: Record<string, unknown> } {
   // Picking and starting the picture are not editing: the editing calls begin after start_editing.
-  const calls = rows('calls.jsonl').filter((r) => r.session === s.name && !['start_editing', 'list_waiting', 'check_import'].includes(r.tool)), del = rows('deliveries.jsonl').filter((r) => r.session === s.name);
+  const calls = rows('calls.jsonl').filter((r) => r.session === s.name && !['start_editing', 'list_waiting', 'check_import', 'start_batch', 'batch_next'].includes(r.tool)), del = rows('deliveries.jsonl').filter((r) => r.session === s.name);
   const ev = rows('sessions.jsonl').filter((r) => r.session === s.name);
   const T = (x?: string | null) => (x ? Date.parse(x) : NaN), min = (a: number, b: number) => (Number.isFinite(a) && Number.isFinite(b) ? (b - a) / 60000 : NaN);
   const prepared0 = T(s.preparedAt), started = T(ev.find((e) => e.event === 'started')?.at) || T(s.revisions[0]?.at);
   // An export made long before (Ted exported it weeks ago) says nothing about this sitting: time the picture from when Ted asked for it.
   const asked = T(rows('calls.jsonl').filter((r) => r.tool === 'list_waiting' && T(r.at) <= started && started - T(r.at) < 15 * 60000).at(-1)?.at) || started;
   const old = Number.isFinite(prepared0) && started - prepared0 > 2 * 3600000, prepared = old ? asked : prepared0;
-  const first = calls[0] ? T(calls[0].at) - calls[0].ms : NaN, code = T(del.filter((d) => d.event === 'code issued').at(-1)?.at), done = T(s.delivered?.at), imported = T(importedAt);
+  const first = calls[0] ? T(calls[0].at) - calls[0].ms : NaN, code = T(del.filter((d) => d.event === 'code issued' || d.event === 'code shown').at(-1)?.at), done = T(s.delivered?.at), imported = T(importedAt);
   // ChatGPT and tools: from the first call to delivery, leaving out Ted's turns (after waiting_for_ted) and any pause over 90 s.
-  let work = 0, ted = 0;
+  let work = 0, ted = 0, aside = 0; const asides = ev.filter((e) => e.event === 'set aside').map((e) => T(e.at));
   for (let i = 0; i < calls.length; i++) { const c = calls[i]!; work += c.ms; const n = calls[i + 1]; if (!n) break;
-    const gap = T(n.at) - n.ms - T(c.at); if (c.tool === 'waiting_for_ted' || gap > 90000) ted += gap; else work += gap; }
+    const gap = T(n.at) - n.ms - T(c.at); if (asides.some((x) => x >= T(c.at) - 1000 && x <= T(n.at))) aside += gap; else if (c.tool === 'waiting_for_ted' || gap > 90000) ted += gap; else work += gap; }
   const f = (m: number) => (Number.isFinite(m) ? `${m.toFixed(1)} min` : '—');
-  const row = { exported_earlier: old, prepared_to_start: min(prepared, started), start_to_first_call: Math.max(0, min(started, first)), chatgpt_and_tools: work / 60000, ted_review_and_waits: ted / 60000,
+  const row = { exported_earlier: old, prepared_to_start: min(prepared, started), start_to_first_call: Math.max(0, min(started, first)), chatgpt_and_tools: work / 60000, ted_review_and_waits: ted / 60000, set_aside: aside / 60000,
     code_to_delivered: min(code, done), delivered_to_imported: min(done, imported), whole: min(prepared, Number.isFinite(imported) ? imported : done), calls: calls.length };
-  const text = `Timing: ${old ? `${s.kind === 'slide' ? 'prepared' : 'exported'} earlier (${local(prepared0)}), so timed from when Ted asked for it; asked → session started ${f(row.prepared_to_start)}` : `${s.kind === 'slide' ? 'prepared' : 'exported'} → session started ${f(row.prepared_to_start)}`}; → ChatGPT's first call ${f(row.start_to_first_call)}; ChatGPT + tools ${f(row.chatgpt_and_tools)} (${calls.length} calls); Ted's reviews and other waits ${f(row.ted_review_and_waits)}; approval code → delivered ${f(row.code_to_delivered)}; delivered → ${s.kind === 'slide' ? 'replaced' : 'imported'} ${f(row.delivered_to_imported)}. Whole picture: ${f(row.whole)}.`;
+  const text = `Timing: ${old ? `${s.kind === 'slide' ? 'prepared' : 'exported'} earlier (${local(prepared0)}), so timed from when Ted asked for it; asked → session started ${f(row.prepared_to_start)}` : `${s.kind === 'slide' ? 'prepared' : 'exported'} → session started ${f(row.prepared_to_start)}`}; → ChatGPT's first call ${f(row.start_to_first_call)}; ChatGPT + tools ${f(row.chatgpt_and_tools)} (${calls.length} calls); Ted's reviews and other waits ${f(row.ted_review_and_waits)};${aside ? ` set aside ${f(row.set_aside)};` : ''} approval code → delivered ${f(row.code_to_delivered)}; delivered → ${s.kind === 'slide' ? 'replaced' : 'imported'} ${f(row.delivered_to_imported)}. Whole picture: ${f(row.whole)}.`;
   return { text, row };
 }
 export { record, local };

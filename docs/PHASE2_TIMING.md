@@ -262,3 +262,22 @@ Ted named it directly ("Edit DSC02954"); ChatGPT called start_editing without li
 - **Edits:** RAW color and tone, crop 0.7–1.1% per side (96.1% of SlideScan's framing kept), DustMagic, noise reduction and color correction in the water only. No manual edit. First use of `polygon_mask` and `range_mask` on a slide.
 - **Self-check against Claude Code's check by hand:** both found everything in order (second agreement on a new delivery).
 - First picture with comparison images that close by themselves: none were left open afterwards.
+
+## After the pilot: DSC02592, DSC02593, DSC02594 (slides, T001)
+
+24 December 2026, one at a time. First real pictures with one final approval and with PhotoBridge closing its own Photoshop documents. All three delivered, replaced and `check_import` VERIFIED (DSC02594 at 17:15:04).
+
+- **ChatGPT to the first review:** 41 to 60 s each (session start → waiting for Ted).
+- **DSC02594, prepare → replaced:** 9.6 min; ChatGPT + tools 3.0 min, Ted's reviews and other waits 4.4 min.
+
+## Batch trial: DSC02595, DSC02596, DSC02597 (slides, T001)
+
+25 December 2026. No new code: Ted's prompt asked ChatGPT to do the color and crop on all three, set each aside and start the next without asking.
+
+- **Unattended part: 05:07:30 → 05:09:22, 1.9 min for three slides.** ChatGPT didn't stop or ask, and no call failed. The first review comparison of the batch was ready at 05:10:47.
+- **Then one at a time, resume → delivered:** 7.5, 7.5 and 9.0 min, each with review, DustMagic, local shadow recovery and one final approval.
+- **ChatGPT + tools per slide:** 4.1, 4.2 and 3.7 min. Of this, the unattended part was only about 0.6 min each; most of the rest came after DustMagic (1.6 to 2.7 min to the first final comparison).
+- **Color:** DSC02595 and DSC02597 had their RAW tint revised after Ted's review, both from about -5/-10 to +11, to restore the violet cast. The same judgment was repeated across the batch before Ted saw the first one.
+- PhotoBridge's "Ted's reviews and other waits" (17.4 and 28.2 min for the second and third) includes the time set aside, so it isn't comparable.
+
+**Claude Code's independent check, all six slides:** all five delivered files match the record; each display is identical to the JPEG; the earlier display is in Trash for Restore; the ARW is identical in all three places; sRGB, orientation normal, capture date present. PhotoBridge's self-check agrees: 6 of 6 clean.

@@ -1142,3 +1142,19 @@ Ted decided not to build this yet. Tested on disposable copies of **one** photo 
 **To build it:** make the HEIC copy at session start and check it against the JPEG; have the safety checks and delivery record follow the original JPEG as well as the copy; accept JPEGs in `setup.ts` and `sitting.ts`; check that Tedography's import accepts the result.
 
 **Not tested:** other orientations (including mirrored), other cameras, scans, black-and-white, CMYK, other color profiles (Display P3, Adobe RGB), very large files, and a whole session through to delivery.
+
+## Batches (25 December 2026, Ted's request)
+Several pictures edited while Ted is away and reviewed when he is back. A trial with no new code (PHASE2_TIMING.md) showed that ChatGPT works through three slides without stopping. Two new tools, so 43 in all: **a new ChatGPT plugin is needed.**
+- **`start_batch`** takes the pictures' names. **`batch_next`** puts the current batch picture away and opens the next one with exact instructions, until it says stop.
+- **Order.** Slide: color (ChatGPT) → review (Ted: color, then DustMagic) → finish (ChatGPT) → final (Ted: approval code). Photo: finish → final.
+- **First slide first.** Its color is shown to Ted before the others are started, because in the trial the same color judgment was repeated before he had seen any. What he says is passed on as `guidance`.
+- **`batch.ts`** keeps only the plan (`batch.json` in the trials folder). Each picture is an ordinary session, so a batch survives a restart, and any picture can still be named by itself. Stages are corrected on reading for anything done outside the batch.
+- **Approval codes are held.** In `request_delivery` without Ted, the code is issued but not told to ChatGPT, and `deliver` refuses it until `batch_next` has opened the comparison for him. The finished picture is put away without being saved again, because the code covers exactly that PSD.
+- **Without Ted,** `deliver`, `dustmagic_start`, `remove_object`, `close_without_delivery` and `waiting_for_ted` are refused, and nothing opens in Preview.
+- **Problems:** a picture that can't be started or done is noted and passed over. Photoshop being busy or blocked stops the batch instead.
+- **Sleep:** `caffeinate -i` for 30 minutes after the latest unattended step, ended with the service.
+- **Timing:** time set aside is now counted separately from Ted's reviews.
+
+**Tests:** `batch-test.ts`, three slides and a photo through Photoshop, Preview and DustMagic's automatic mode, 51/51. The other tests are unchanged and pass. **Not yet used from ChatGPT.** ChatGPT decides itself whether Ted is here (`ted_is_here`), so a wrong answer could show a code early; delivery still needs Ted to repeat it.
+
+**Tedography:** right-click several slides → **Prepare … Slides for PhotoBridge…** prepares them one after another and gives the request to copy into ChatGPT.

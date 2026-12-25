@@ -9,10 +9,11 @@ import { z } from 'zod';
 import { Blocked, Busy, MAX_IMAGE, Problem, Refused, Session, type MaskInfo, type Removal } from './session.ts';
 import { SLIDERS } from './sidecar.ts';
 import { MARGIN } from './generative.ts';
-import { record, TRIALS } from './store.ts';
+import { record, rows, TRIALS } from './store.ts';
+import { awayOn, describeBatch, linkToBatch, loadBatch, nextFor, outcome, saveBatch, stayAwake, unfinishedIn, type Batch, type Entry } from './batch.ts';
 import { describeNotes, notesFor, recentNotes } from './notes.ts';
 import { describeSelfCheck, selfCheck } from './selfcheck.ts';
-import { checkImport, describeWaiting, knownSessions, newSessionName, pictureTiming, resolve, startSession } from './sitting.ts';
+import { checkImport, describeWaiting, knownSessions, newSessionName, pictureTiming, resolve, startSession, type Known, type Waiting } from './sitting.ts';
 
 type Content = Array<{ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }>;
 const reads = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
@@ -41,12 +42,15 @@ function switchTo(s: Session) { session = s; writeFileSync(path.join(TRIALS, 'ac
 /** What a set-aside session still allows before it is resumed. */
 const WHILE_SET_ASIDE = new Set(['session_status', 'set_aside_session', 'close_without_delivery', 'waiting_for_ted', 'log_manual_operation']);
 let switching = false;
+/** Not while ChatGPT works on a batch picture without Ted: each needs him at the Mac or in the chat. */
+const NEEDS_TED = new Set(['dustmagic_start', 'remove_object', 'deliver', 'close_without_delivery', 'waiting_for_ted']);
+const away = (s: Session) => awayOn(s.s.name);
 /** Sessions whose comparison windows are open in Preview, and whether they are still loading. PhotoBridge closes them itself as soon as
  *  a step shows that Ted has decided (his wish, 23 Dec 2026); only if it can't does ChatGPT tell him that he can close them. */
 const comparing = new Map<string, Promise<unknown>>();
 const DECIDED = new Set(['start_photoshop_editing', 'dustmagic_start', 'close_without_delivery']);
 /** An approval code is outstanding and nothing was edited since it was issued. */
-const codeCurrent = (s: Session) => !!s.s.pending && s.s.pending.rev === s.s.rev && s.s.pending.psState === (s.s.ps?.state ?? null);
+const codeCurrent = (s: Session) => !!s.s.pending && !s.s.pending.held && s.s.pending.rev === s.s.rev && s.s.pending.psState === (s.s.ps?.state ?? null);
 const decided = (tool: string, args: any, s: Session) => DECIDED.has(tool) || (tool === 'deliver' && codeCurrent(s) && String(args.approval_code).trim().toUpperCase() === s.s.pending!.code); // a wrong code decides nothing: Ted still needs the pictures
 const decidedAfter = (tool: string, args: any) => tool === 'remove_object' && (args.step === 'keep' || args.step === 'discard'); // only once it has worked: a wrong code decides nothing
 /** Closes this session's own comparison windows. Also finds windows opened before a service restart. */
@@ -65,7 +69,7 @@ const maybeFinal = (s: Session) => !!s.s.target && !s.s.delivered && !s.s.closed
 
 export function makeServer(): McpServer {
   const server = new McpServer({ name: 'photobridge-stage-d', version: '0.1.0' }, {
-    instructions: 'PhotoBridge Stage D (experimental). Starting: list_waiting shows what Ted has exported from Tedography\'s Edit Queue or prepared for a slide, and sessions set aside; call it freely. Call start_editing only for a picture Ted names or clearly indicates ("IMG_1234", "the photo I just exported", "the next one in the queue"); if it is ambiguous, ask him. One picture is edited at a time: if the current one is unfinished, start_editing refuses, and you offer Ted three choices: finish it, set it aside (set_aside_session) or cancel it (close_without_delivery). After delivery, when Ted says he has imported (photo) or replaced the display (slide), call check_import and report its outcome in one line. It includes a self-check of the delivered files, the record, the master PSD against the JPEG and (for a slide) the earlier display: tell Ted in full anything it lists as PROBLEM or To look into, and never call the delivery verified then. Claude Code may also check a delivered picture independently and leaves any findings as notes, shown by list_waiting, session_status and check_import: pass on to Ted any you have not mentioned yet. PhotoBridge edits ONE disposable copy of a picture: a scanned slide (ARW) or a digital photo (HEIC, opened through Camera Raw). Work in two phases: RAW (Camera Raw settings and geometry, re-rendered from the source file) and then, after start_photoshop_editing, Photoshop (masks, local adjustments, spot removal, DustMagic). remove_object removes a person or a large object with Adobe\'s Generative Fill: it is the only tool that sends picture data to Adobe\'s servers, so it needs Ted\'s approval, in his own words, before each upload and again before the result is kept; never supply a code he has not given. Masks: select_area (subject, background, sky), select_objects (individual people or things, one box each), make_mask (ellipses, skin tones), gradient_mask, combine_masks, range_mask (brightness or color, for cast shadows), polygon_mask (traced), refine_mask; check each with show_mask before adjusting through it. For a hard cast shadow: select the garment or person, range_mask within it, then match_area towards a sunlit part of the same material; soften shadows rather than erase them. Coordinates are percentages of the current image as shown in the latest preview (x from the left, y from the top). Editing principle: make corrections as locally as possible when the rest of the photograph already looks good. Judge first whether the whole picture needs a global change at all; if only some areas do, leave the global settings alone and adjust those areas through masks. Ted approves the finished picture ONCE: when you consider it finished, call request_delivery without asking him first; it prepares and checks the files, opens the final before and after in Preview and gives the approval code, and you show him the result and the code in one message. A slide\'s color and crop are still reviewed separately, before DustMagic (compare_before_after with open_in_preview). PhotoBridge closes its comparison images in Preview by itself once Ted has decided; ask him to close them only if a tool result says so. Only one change runs at a time. If a tool says editing is blocked, call session_status and wait; do not retry an edit blindly. For the time measurements, call waiting_for_ted as your last tool call whenever you hand over to Ted (an approval, DustMagic, a manual edit or a question).'
+    instructions: 'PhotoBridge Stage D (experimental). Starting: list_waiting shows what Ted has exported from Tedography\'s Edit Queue or prepared for a slide, and sessions set aside; call it freely. Call start_editing only for a picture Ted names or clearly indicates ("IMG_1234", "the photo I just exported", "the next one in the queue"); if it is ambiguous, ask him. Several pictures at once ("edit these as a batch", "edit everything that is waiting"): start_batch with the names, then follow what batch_next says until it tells you to stop; when Ted comes back ("what is ready?", "I am back"), call batch_next with ted_is_here true. One picture is edited at a time: if the current one is unfinished, start_editing refuses, and you offer Ted three choices: finish it, set it aside (set_aside_session) or cancel it (close_without_delivery). After delivery, when Ted says he has imported (photo) or replaced the display (slide), call check_import and report its outcome in one line. It includes a self-check of the delivered files, the record, the master PSD against the JPEG and (for a slide) the earlier display: tell Ted in full anything it lists as PROBLEM or To look into, and never call the delivery verified then. Claude Code may also check a delivered picture independently and leaves any findings as notes, shown by list_waiting, session_status and check_import: pass on to Ted any you have not mentioned yet. PhotoBridge edits ONE disposable copy of a picture: a scanned slide (ARW) or a digital photo (HEIC, opened through Camera Raw). Work in two phases: RAW (Camera Raw settings and geometry, re-rendered from the source file) and then, after start_photoshop_editing, Photoshop (masks, local adjustments, spot removal, DustMagic). remove_object removes a person or a large object with Adobe\'s Generative Fill: it is the only tool that sends picture data to Adobe\'s servers, so it needs Ted\'s approval, in his own words, before each upload and again before the result is kept; never supply a code he has not given. Masks: select_area (subject, background, sky), select_objects (individual people or things, one box each), make_mask (ellipses, skin tones), gradient_mask, combine_masks, range_mask (brightness or color, for cast shadows), polygon_mask (traced), refine_mask; check each with show_mask before adjusting through it. For a hard cast shadow: select the garment or person, range_mask within it, then match_area towards a sunlit part of the same material; soften shadows rather than erase them. Coordinates are percentages of the current image as shown in the latest preview (x from the left, y from the top). Editing principle: make corrections as locally as possible when the rest of the photograph already looks good. Judge first whether the whole picture needs a global change at all; if only some areas do, leave the global settings alone and adjust those areas through masks. Ted approves the finished picture ONCE: when you consider it finished, call request_delivery without asking him first; it prepares and checks the files, opens the final before and after in Preview and gives the approval code, and you show him the result and the code in one message. A slide\'s color and crop are still reviewed separately, before DustMagic (compare_before_after with open_in_preview). PhotoBridge closes its comparison images in Preview by itself once Ted has decided; ask him to close them only if a tool result says so. Only one change runs at a time. If a tool says editing is blocked, call session_status and wait; do not retry an edit blindly. For the time measurements, call waiting_for_ted as your last tool call whenever you hand over to Ted (an approval, DustMagic, a manual edit or a question).'
   });
 
   /** Wraps every tool: one Photoshop operation at a time, timing and size records, plain-language errors. */
@@ -74,6 +78,7 @@ export function makeServer(): McpServer {
       const t = performance.now(); let s: Session;
       try { s = S(); } catch (e) { return { content: [{ type: 'text' as const, text: `${(e as Error).message} Call list_waiting, then start_editing for the picture Ted names.` }], isError: true }; }
       if (s.s.setAside && !WHILE_SET_ASIDE.has(name)) return { content: [{ type: 'text' as const, text: `Not done: the current session (${s.s.stem}) is set aside. Resume it with start_editing, or start the picture Ted names.` }], isError: true };
+      if (NEEDS_TED.has(name) && away(s)) return { content: [{ type: 'text' as const, text: `Not done: ${name} needs Ted, and ${s.s.stem} is being edited without him. Finish what you can and call batch_next (put what Ted should decide in note). If Ted is here after all and wants this picture now, call start_editing for it first.` }], isError: true };
       if (switching) return { content: [{ type: 'text' as const, text: 'Blocked: PhotoBridge is changing the current picture. Try again when start_editing has answered.' }], isError: true };
       if (s.generating && !WHILE_GENERATING.has(name)) return { content: [{ type: 'text' as const, text: 'Blocked: Photoshop is generating a removal. Call remove_object with step "result" first. Nothing was changed.' }], isError: true };
       try {
@@ -107,34 +112,150 @@ export function makeServer(): McpServer {
     });
   const stateName = (x: Session) => x.s.delivering ? 'interrupted delivery' as const : x.s.delivered ? 'delivered' as const : x.s.closed ? 'closed' as const : x.s.setAside ? 'set aside' as const : 'unfinished' as const;
 
+  /** The name that means only this picture: with the batch folder for a slide, with Tedography's code for a photo. */
+  const fullName = (it: Waiting) => it.kind === 'slide' ? `${path.basename(path.dirname(path.dirname(it.file)))}/${it.name}` : path.basename(it.file, path.extname(it.file));
+  /** Starts or resumes a picture and makes it current. */
+  const open = async (item: Waiting | null, resume: Known | null, cur: Session | null): Promise<string> => {
+    if (resume) { const s = new Session(resume.file), text = await s.resume(); switchTo(s); return `${text}
+Current session: ${s.s.name}.`; }
+    const it = item!, name = newSessionName(it), out = await startSession(it, name);
+    const s = new Session(path.join(TRIALS, name, 'state.json')); s.s.preparedAt = it.preparedAt; s.s.note = it.note; s.save(); switchTo(s); linkToBatch(fullName(it), name);
+    record('sessions.jsonl', { session: name, event: 'started', kind: it.kind, picture: it.name, prepared: it.file, preparedAt: it.preparedAt, from: cur?.s.name ?? null });
+    return `Started session ${name}: ${it.name} (${it.kind}${it.kind === 'slide' ? `, ${it.where}` : ''}).${it.note ? ` Ted's note in the Edit Queue: "${it.note}".` : ''}
+${out.split('\n').filter((l) => !/^Active session is now/.test(l)).join('\n')}
+Start by looking at the whole picture (preview_whole).`;
+  };
+  /** Ted named a picture himself: whatever the batch was working on, he is here now. */
+  const offBatch = () => { const b = loadBatch(); if (b?.working) { b.working = null; saveBatch(b); } };
+
   // ---- The sitting: what is waiting, starting and switching, checking the import (changes A, B, C, F) ----
   sittingTool('list_waiting', 'What is waiting in Tedography for editing: photos Ted exported from the Edit Queue (with his note), slides he prepared with Prepare RAW for Lightroom, and PhotoBridge sessions that are set aside or unfinished. Also says which session is current. Changes nothing; call it freely.', {}, reads,
-    async (_a, cur) => { const n = recentNotes(24); return [{ type: 'text', text: `${describeWaiting(cur ? { name: cur.s.name, stem: cur.s.stem, state: stateName(cur) } : null)}${n.length ? `\nNotes from Claude Code (last 24 hours; tell Ted about any you haven't mentioned yet):\n${describeNotes(n)}` : ''}` }]; });
+    async (_a, cur) => { const n = recentNotes(24); return [{ type: 'text', text: `${describeWaiting(cur ? { name: cur.s.name, stem: cur.s.stem, state: stateName(cur) } : null)}${batchLine()}${n.length ? `\nNotes from Claude Code (last 24 hours; tell Ted about any you haven't mentioned yet):\n${describeNotes(n)}` : ''}` }]; });
   sittingTool('start_editing', 'Start editing the picture Ted names (as list_waiting shows it, e.g. "IMG_1234", or "T005/DSC03187" for a slide), or resume its session if it was set aside or left unfinished. ONLY for a picture Ted named or clearly indicated; if unsure, ask him. Makes every check of the pilot: the export or prepared slide is identical to exactly one library original, which stays read-only and is re-checked before delivery; existing edits are fingerprinted; a picture PhotoBridge already delivered is refused. Refused while the current session is unfinished: then offer Ted three choices, finish it, set it aside (set_aside_session) or cancel it (close_without_delivery). Never possible after an interrupted delivery.',
     { name: z.string().min(2).max(120).describe('the picture as Ted names it or as list_waiting shows it') }, edits, async (a, cur) => {
       if (switching) throw new Blocked('PhotoBridge is already changing the current picture.');
       const { item, resume } = resolve(a.name);
       if (cur && resume?.name === cur.s.name) {
+        offBatch();
         if (!cur.s.setAside) return [{ type: 'text', text: `${cur.s.stem} is already the current session (${cur.s.name}); carry on editing it.` }];
         return [{ type: 'text', text: await cur.exclusive('start_editing', () => cur.resume()) }];
       }
       if (cur?.s.delivering) throw new Problem(`The current session (${cur.s.stem}) has an interrupted delivery, which must be resolved first (Claude Code checks what was written). Nothing was started; tell Ted exactly this.`);
-      if (cur?.unfinished) throw new Problem(`The current picture, ${cur.s.stem} (session ${cur.s.name}, ${cur.s.phase === 'raw' ? 'RAW' : 'Photoshop'} phase${cur.s.pending ? `, approval code ${cur.s.pending.code} outstanding` : ''}), is not finished. Ask Ted which he wants: finish it first; set it aside to finish later (set_aside_session: the work is kept${cur.s.pending ? ', the approval code is cancelled' : ''}); or cancel it (close_without_delivery, outcome cancelled: nothing is delivered). Then call start_editing again. Nothing was started.`);
+      if (cur?.unfinished) throw new Problem(`The current picture, ${cur.s.stem} (session ${cur.s.name}, ${cur.s.phase === 'raw' ? 'RAW' : 'Photoshop'} phase${cur.s.pending && !cur.s.pending.held ? `, approval code ${cur.s.pending.code} outstanding` : ''}), is not finished. Ask Ted which he wants: finish it first; set it aside to finish later (set_aside_session: the work is kept${cur.s.pending ? ', the approval code is cancelled' : ''}); or cancel it (close_without_delivery, outcome cancelled: nothing is delivered). Then call start_editing again. Nothing was started.`);
       if (resume?.state === 'interrupted delivery') throw new Problem(`Session ${resume.name} has an interrupted delivery, which must be resolved first (Claude Code checks what was written). Nothing was started.`);
+      offBatch();
       switching = true;
       try {
-        const go = async (): Promise<string> => {
-          if (resume) { const s = new Session(resume.file), text = await s.resume(); switchTo(s); return `${text}
-Current session: ${s.s.name}.`; }
-          const it = item!, name = newSessionName(it), out = await startSession(it, name);
-          const s = new Session(path.join(TRIALS, name, 'state.json')); s.s.preparedAt = it.preparedAt; s.s.note = it.note; s.save(); switchTo(s);
-          record('sessions.jsonl', { session: name, event: 'started', kind: it.kind, picture: it.name, prepared: it.file, preparedAt: it.preparedAt, from: cur?.s.name ?? null });
-          return `Started session ${name}: ${it.name} (${it.kind}${it.kind === 'slide' ? `, ${it.where}` : ''}).${it.note ? ` Ted's note in the Edit Queue: "${it.note}".` : ''}
-${out.split('\n').filter((l) => !/^Active session is now/.test(l)).join('\n')}
-Start by looking at the whole picture (preview_whole).`;
-        };
+        const go = () => open(item, resume, cur);
         return [{ type: 'text', text: cur ? await cur.exclusive('start_editing', go) : await go() }];
       } finally { switching = false; }
+    });
+  const batchLine = () => { const b = loadBatch(); return b && unfinishedIn(b).length ? `\n${describeBatch(b)}\nIf Ted is here for the batch, call batch_next with ted_is_here true; to go on without him, ted_is_here false.` : ''; };
+  // ---- Batches (Ted's request, 25 Dec 2026) ----
+  const FINISH = 'make the remaining corrections (masks, local adjustments, noise in the sky), check them, then call request_delivery, which prepares the files without asking Ted';
+  const AFTER = 'For the delivered pictures, tell Ted what to do in Tedography: slides, Use Finished Edit as Display… → Replace for each; photos, Import Edited Files once. When he says he has, call check_import for each delivered session listed above.';
+  /** Hands out the next picture, or says that there is none. Pictures that can't be opened are noted as problems and passed over. */
+  const handOut = async (b: Batch, tedIsHere: boolean, first = false): Promise<Content> => {
+    const passed: string[] = [];
+    for (let e = nextFor(b, tedIsHere); e; e = nextFor(b, tedIsHere)) {
+      let text: string; const step = e.stage as Exclude<Entry['stage'], 'problem'>;
+      try {
+        const { item, resume } = resolve(e.session ?? e.name), cur = current();
+        if (resume?.state === 'interrupted delivery') throw new Problem('It has an interrupted delivery, which Claude Code must check.');
+        text = cur && resume?.name === cur.s.name && !cur.s.setAside ? `${cur.s.stem} is still open.` : cur && resume?.name === cur.s.name ? await cur.exclusive('batch_next', () => cur.resume()) : cur ? await cur.exclusive('batch_next', () => open(item, resume, cur)) : await open(item, resume, cur);
+      } catch (x) {
+        if (!(x instanceof Problem)) throw x; // Photoshop busy or blocked: the picture itself is fine
+        e.stage = 'problem'; e.note = (x as Error).message.slice(0, 300); saveBatch(b); passed.push(`${e.name}: ${e.note}`);
+        record('batch.jsonl', { event: 'problem', name: e.name, why: e.note }); continue;
+      }
+      const s = S(); e.session = s.s.name; b.working = { name: e.name, step, away: !tedIsHere && !first, ...(first ? { first: true } : {}), at: new Date().toISOString() }; saveBatch(b);
+      record('batch.jsonl', { event: 'handed out', name: e.name, session: e.session, step, away: !tedIsHere });
+      stayAwake(!tedIsHere);
+      const head = `${passed.length ? `Passed over, tell Ted: ${passed.join('; ')}\n` : ''}NEXT: ${e.name} (${e.kind}). ${text}${e.note ? `\nYour note from earlier: ${e.note}` : ''}`;
+      const taste = b.guidance.length ? `\nWhat Ted said about the color of this batch (follow it where it fits this picture): ${b.guidance.map((g) => `"${g}"`).join('; ')}.` : '';
+      if (step === 'color') return [{ type: 'text', text: first
+        ? `${head}\nTHE FIRST SLIDE IS A COLOR CHECK, while Ted is still here: set its color, tone and crop, then show him (compare_before_after with open_in_preview true, then waiting_for_ted). When he is happy, call batch_next with current "done", ted_is_here false, and guidance: what he said about the color that also applies to the other slides, in his words. Don't start Photoshop editing.`
+        : `${head}${taste}\nWITHOUT TED: set its color, tone and crop only (RAW phase). Ask him nothing and open nothing in Preview. Then call batch_next with current "done", ted_is_here false. If you can't do it, current "problem" and say why in note.` }];
+      if (step === 'finish') return [{ type: 'text', text: `${head}${taste}\nWITHOUT TED: ${e.kind === 'photo' ? `edit the whole picture: color and tone if needed, then ${FINISH}` : `Ted has approved the color and cleaned it in DustMagic. Now ${FINISH}`}. Ask him nothing. Then call batch_next with current "done", ted_is_here false. If something needs his decision, such as removing an object, leave it and say so in note.` }];
+      if (step === 'review') {
+        const left = `When he has finished in DustMagic, call dustmagic_finish, then batch_next with current "done", ted_is_here true: the finishing is done later, without him. If he doesn't want DustMagic for this slide, call batch_next straight after start_photoshop_editing.`;
+        if (s.s.phase === 'photoshop') return [{ type: 'text', text: `${head}\nIts color is settled and it is in the Photoshop phase${s.s.dustmagic ? ', with DustMagic open' : ''}. Ask Ted whether DustMagic is still to do. ${left}` }];
+        if (e.colorApproved) return [{ type: 'text', text: `${head}\nTed approved its color already. Call start_photoshop_editing and dustmagic_start now, tell him DustMagic is opening with ${e.name}, then waiting_for_ted. ${left}` }];
+        const shown = await s.exclusive('batch_next', () => compare(s, { before: 'start', long_edge: 1000, open_in_preview: true }));
+        return [{ type: 'text', text: head }, ...shown, { type: 'text', text: `WITH TED: show him the color and crop (the comparison is open in Preview) and call waiting_for_ted. If he wants changes, make them and show him again. When he approves, call start_photoshop_editing and dustmagic_start. ${left} If he says something about the color that applies to the slides not done yet, pass it on as guidance.` }];
+      }
+      const shown = await s.exclusive('batch_next', () => compare(s, { before: 'start', long_edge: 1200, open_in_preview: true }));
+      if (!s.s.pending) throw new Problem(`${e.name} is not prepared for approval any more: call request_delivery.`);
+      const code = s.showHeldCode();
+      return [{ type: 'text', text: head }, ...shown, { type: 'text', text: `${code}\nWITH TED: when he approves, call deliver, then batch_next with current "done", ted_is_here true, and show him the next picture in the same message. If he wants changes, make them and call request_delivery. If he puts it off, call batch_next with current "later".` }];
+    }
+    b.working = null; saveBatch(b); stayAwake(false); record('batch.jsonl', { event: 'nothing more', away: !tedIsHere });
+    const forTed = unfinishedIn(b).filter((e) => e.stage === 'review' || e.stage === 'final'), forMe = unfinishedIn(b).length - forTed.length, done = b.pictures.filter((e) => outcome(e) === 'delivered');
+    return [{ type: 'text', text: `${passed.length ? `Passed over, tell Ted: ${passed.join('; ')}\n` : ''}${describeBatch(b)}\n${tedIsHere
+      ? forMe ? `Ted has nothing more to review for now. Tell him he can go: you will finish ${forMe} picture${forMe > 1 ? 's' : ''} without him. Then, in the same turn, call batch_next with current "none", ted_is_here false.`
+        : forTed.length ? `Only pictures Ted put off are left (${forTed.map((x) => x.name).join(', ')}). Tell him; when he wants them, call batch_next with current "none", ted_is_here true.${done.length ? ` ${AFTER}` : ''}`
+        : `The batch is finished. ${done.length ? AFTER : ''} Tell him about every PROBLEM; he can name such a picture to work on it by itself.`
+      : forTed.length ? 'STOP HERE. Tell Ted, briefly, what is ready for him, any notes and any PROBLEM. When he is ready, call batch_next with current "none", ted_is_here true.' : 'STOP HERE. Nothing is ready for Ted. Tell him about every PROBLEM.'}` }];
+  };
+  const refuseUnfinished = (cur: Session | null) => { if (cur?.unfinished || cur?.s.delivering) throw new Problem(`The current picture, ${cur.s.stem} (session ${cur.s.name}), is ${cur.s.delivering ? 'in an interrupted delivery, which must be resolved first' : 'not finished. Ask Ted whether to finish it first, set it aside (set_aside_session) or cancel it (close_without_delivery)'}. Nothing was started.`); };
+  sittingTool('start_batch', 'Edit several pictures as a batch, when Ted asks for that and names them or clearly means a group ("the five slides I just prepared", "everything that is waiting"). You do most of the work while he is away, one picture after another: slides get color and crop first, then he reviews them and uses DustMagic, then you finish them and he gives each its own final approval; photos are edited completely before he sees them. The first slide\'s color is shown to him before you start the others. Starts the first picture and says what to do. Approves and delivers nothing.',
+    { pictures: z.array(z.string().min(2).max(120)).min(2).max(20).describe('as list_waiting shows them, in Ted\'s order; for slides with the same number, "T005/DSC03187"'),
+      show_first_color: z.boolean().default(true).describe('false only if Ted says he does not want to see the first slide\'s color before you do the others'),
+      guidance: z.string().max(400).optional().describe('anything Ted said about how these pictures should look, in his words'),
+      replace: z.boolean().default(false).describe('true, only if Ted agrees, to give up an unfinished earlier batch; its pictures stay set aside') }, edits, async (a, cur) => {
+      if (switching) throw new Blocked('PhotoBridge is changing the current picture.');
+      refuseUnfinished(cur);
+      const old = loadBatch();
+      if (old && unfinishedIn(old).length && !a.replace) throw new Problem(`An earlier batch is not finished:\n${describeBatch(old)}\nAsk Ted whether to finish it first (batch_next) or give it up (start_batch with replace true; its pictures stay set aside). Nothing was started.`);
+      const pictures: Entry[] = [], no: string[] = [];
+      for (const n of a.pictures) {
+        try {
+          const { item, resume } = resolve(n), name = item?.name ?? resume!.s.stem, kind = item?.kind ?? resume!.s.kind ?? 'slide', session = resume?.name ?? null, full = item ? fullName(item) : resume!.name;
+          if (resume?.state === 'interrupted delivery') throw new Problem('it has an interrupted delivery');
+          if (pictures.some((p) => p.name === full)) continue;
+          pictures.push({ name: full, kind, session, stage: kind === 'photo' ? 'finish' : resume?.s.phase === 'photoshop' ? 'review' : 'color' });
+        } catch (e) { if (!(e instanceof Problem)) throw e; no.push(`${n}: ${(e as Error).message}`); }
+      }
+      if (!pictures.length) throw new Problem(`None of them can be started. ${no.join(' ')}`);
+      const b: Batch = { at: new Date().toISOString(), pictures, guidance: a.guidance ? [a.guidance] : [], working: null }; saveBatch(b);
+      record('batch.jsonl', { event: 'started', pictures: pictures.map((p) => p.name), refused: no });
+      switching = true;
+      try { return [{ type: 'text', text: `${describeBatch(b)}${no.length ? `\nNOT in the batch, tell Ted: ${no.join('; ')}` : ''}` }, ...(await handOut(b, false, a.show_first_color && pictures.filter((p) => p.stage === 'color').length > 1))]; } finally { switching = false; }
+    });
+  sittingTool('batch_next', 'The next step of a batch: puts the current batch picture away as you leave it, and opens the next one with exact instructions. Keep calling it, without asking Ted anything, until it tells you to stop. Also call it (current "none") when Ted comes back and wants to review what is ready. Say truthfully whether Ted is here: with ted_is_here false nothing opens on his screen and no approval code is given.',
+    { current: z.enum(['done', 'problem', 'later', 'none']).describe('done: this step of the current picture is complete. problem: it can\'t be done; say why in note, and it is left out. later: Ted puts it off. none: no batch picture is open'),
+      ted_is_here: z.boolean().describe('true only if Ted is answering in the chat now, to review pictures; false to go on without him'),
+      note: z.string().max(400).optional().describe('something Ted should know or decide about the current picture'),
+      guidance: z.string().max(400).optional().describe('what Ted said about color that applies to the rest of the batch, in his words') }, edits, async (a, cur) => {
+      if (switching) throw new Blocked('PhotoBridge is changing the current picture.');
+      const b = loadBatch(); if (!b) throw new Problem('There is no batch. Call start_batch with the pictures Ted names.');
+      const w = b.working, e = w ? b.pictures.find((x) => x.name === w.name)! : null, mine = !!e && !!cur && cur.s.name === e.session;
+      let closed: Content = [];
+      if (mine && !outcome(e!)) {
+        if (a.current === 'none' && !cur!.s.setAside) throw new Problem(`${e!.name} is still open in the batch (${w!.step}). Say whether this step is done, a problem, or for later. Nothing was changed.`);
+        if (a.current === 'done') {
+          if (w!.step === 'color') {
+            if (cur!.s.phase !== 'raw') throw new Problem(`${e!.name} is already in the Photoshop phase, but Ted has not approved its color. Call return_to_raw, then batch_next. Nothing was changed.`);
+            if (w!.first && !rows('calls.jsonl').some((r) => r.session === cur!.s.name && r.ok && r.tool === 'compare_before_after' && r.args?.open_in_preview && r.at > w!.at)) throw new Problem(`${e!.name} is the color check: show it to Ted first (compare_before_after with open_in_preview true, then waiting_for_ted), and go on when he is happy. If he doesn't want to see it, call batch_next with current "later". Nothing was changed.`);
+          } else if (w!.step === 'review') {
+            if (cur!.s.phase !== 'photoshop') throw new Problem(`Ted's review of ${e!.name} is not complete: when he approves the color, call start_photoshop_editing, then DustMagic if he wants it. Nothing was changed.`);
+          } else if (w!.step === 'finish') {
+            if (!cur!.s.pending) throw new Problem(`${e!.name} is not prepared yet: call request_delivery first. Nothing was changed.`);
+          } else throw new Problem(`${e!.name} is not delivered yet. When Ted approves, call deliver first; if he puts it off, use "later". Nothing was changed.`);
+        }
+        const keep = (a.current === 'done' && w!.step === 'finish') || (a.current === 'later' && w!.step === 'final' && codeCurrent(cur!));
+        if (comparing.has(cur!.s.name)) closed = await closeComparison(cur!);
+        if (!cur!.s.setAside) await cur!.exclusive('batch_next', () => cur!.setAside(`batch: ${a.current === 'done' ? `${w!.step} done` : a.current}${a.note ? `; ${a.note}` : ''}`.slice(0, 200), keep));
+        if (a.current === 'done') { if (w!.step === 'color') { e!.stage = 'review'; if (w!.first) e!.colorApproved = true; } else e!.stage = w!.step === 'review' ? 'finish' : 'final'; }
+        else if (a.current === 'problem') e!.stage = 'problem';
+        else if (a.current === 'later') { if (!w!.first) e!.later = true; if (w!.first) e!.stage = 'review'; else if (w!.step === 'final' && !keep) e!.stage = 'finish'; }
+        record('batch.jsonl', { event: a.current, name: e!.name, step: w!.step, stage: e!.stage, note: a.note ?? null });
+      } else refuseUnfinished(cur);
+      if (e && a.note) e.note = a.note;
+      if (a.guidance) b.guidance.push(a.guidance);
+      if (a.current === 'none' && a.ted_is_here) for (const x of b.pictures) delete x.later;
+      b.working = null; saveBatch(b);
+      switching = true; try { return [...closed, ...(await handOut(b, a.ted_is_here))]; } finally { switching = false; }
     });
   sittingTool('check_import', 'After delivery, when Ted says he has imported (photo: Import Edited Files) or replaced the display (slide: Use Finished Edit as Display → Replace): finds the JPEG in Tedography\'s library and checks it is exactly this delivery\'s file, with its size, orientation and metadata, and that the original is unchanged (for a slide also Tedography\'s Library copy). Outcome: not imported yet, verified, failed, or ambiguous (needs investigation). Report the outcome to Ted in one line. Changes nothing.',
     { session: z.string().max(80).optional().describe('the session to check; omit for the current one') }, reads, async (a, cur) => {
@@ -245,6 +366,7 @@ Start by looking at the whole picture (preview_whole).`;
   };
   tool('compare_before_after', 'Two images, before then after, of the whole image or a region. "start" is the starting render (SlideScan\'s settings for a slide, as shot for a photo) with the current geometry, so that the two pictures line up; "photoshop_start" is the image when Photoshop editing began. If the framing has changed since the start, a whole-image comparison with "start" also returns the ORIGINAL FRAMING with the current crop outlined: judge a crop from that one. Also returns the full-resolution file paths, for Ted, who cannot see the images in the chat. open_in_preview: true also opens the full-resolution before and after (and the original framing, if the framing has changed) in Preview, on top of each other, on Ted\'s Mac, replacing PhotoBridge\'s earlier comparison windows; use it only at Ted\'s review points (for example a slide\'s color and crop before DustMagic), not during intermediate iterations and not for the FINISHED picture: request_delivery opens that comparison itself, together with the approval code. It changes no image, setting or approval code; if Preview cannot be opened the comparison is returned as usual with the reason.',
     { before: z.enum(['start', 'photoshop_start']).default('start'), region: region.optional(), long_edge: z.number().int().min(600).max(1600).default(1200), open_in_preview: z.boolean().default(false) }, reads, async (a, s) => {
+      if (a.open_in_preview && away(s)) a.open_in_preview = false; // Ted isn't here to look
       const out = await compare(s, a);
       if (a.open_in_preview && !a.region && !codeCurrent(s) && maybeFinal(s)) out.push({ type: 'text', text: ONE_APPROVAL });
       return out;
@@ -478,6 +600,11 @@ A failed or unsatisfactory result needs a new proposal and a new approval. After
   tool('request_delivery', 'Call this yourself as soon as you consider the picture FINISHED, instead of first asking Ted whether he likes it: he approves the finished picture and its delivery together, once. Saves the PSD, exports the final JPEG, runs every check, compares the JPEG with the flattened document, issues an APPROVAL CODE covering exactly these files, and opens the final before and after in Preview for Ted (no compare_before_after needed). Delivers nothing. Then show Ted the result and the code in one message. If he asks for changes instead, make them (that cancels the code) and call this again.', {}, edits,
     async (_a, s) => {
       const report = await s.requestDelivery(); let shown: Content;
+      if (away(s)) { // batch: Ted sees it later; nobody gets the code until then
+        s.s.pending!.held = true; s.save();
+        try { shown = await compare(s, { before: 'start', long_edge: 1200, open_in_preview: false }); } catch (e) { shown = [{ type: 'text', text: `The comparison could not be made (${(e as Error).message}); it is made again when Ted reviews the picture.` }]; }
+        return [...shown, { type: 'text', text: `${report.slice(0, report.indexOf('\nJPEG against'))}\nPrepared and checked. Ted approves it when he is back. Look at the comparison once more: if something should be better, correct it and call request_delivery again; otherwise call batch_next with current "done".` }];
+      }
       try { shown = await compare(s, { before: 'start', long_edge: 1200, open_in_preview: true }); }
       catch (e) { shown = [{ type: 'text', text: `The comparison could not be made (${(e as Error).message}). The approval code below is valid, but Ted must see the picture before he approves: call compare_before_after with open_in_preview true.` }]; }
       return [...shown, { type: 'text', text: report }];
