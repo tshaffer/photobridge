@@ -8,10 +8,11 @@ import sharp from 'sharp';
 import { APP, Blocked, Busy, Guard, q, Refused, type DocState } from './guard.ts';
 import { writeGradient, type Gradient } from './gradient.ts';
 import { evenEdge, matchCurves, polygonMask, rangeMask, readBase, readMask, typical, writeMask, type Base, type Polygon, type Range } from './tone.ts';
-import { changeGeometry, delA, displayedSize, effectiveValue, fmt, framing, getA, getTop, keepAdobeColor, masksIn, readCrop, setA, setFrame, setTop, SLIDE_FRAME, SLIDERS, writeCrop } from './sidecar.ts';
+import { changeGeometry, delA, displayedSize, effectiveValue, fmt, framing, getA, getTop, keepAdobeColor, masksIn, readCrop, setA, setFrame, setLens, setTop, SLIDE_FRAME, SLIDERS, writeCrop } from './sidecar.ts';
 import { checkRemoval, REMOVE_JS, spotStroke, strokeData, type Spot } from './remove.ts';
 import { record, rows, TRIALS } from './store.ts';
 import { notesFor } from './notes.ts';
+import { nikonTags } from './nef.ts';
 import { NOISE_JS, NOISE_SUFFIX } from './noise.ts';
 import { allowedArea, checkFill, chosenModel, fakeFill, isAdobeModel, GENERATE_JS, MARGIN, MAX_SELECTED, REMOVED } from './generative.ts';
 import { describeFraming, framingReport, type FramingReport } from './framing-report.ts';
@@ -59,17 +60,19 @@ export interface MaskInfo { name: string; coverage: number; area?: number; notes
 export interface EdgeRefine { radius: number; smart: boolean; smooth: number; contrast: number; shift: number }
 export interface Revision { n: number; label: string; xml: string; at: string }
 export interface State {
-  /** arw: the session's copy of the source file (an ARW for slides; for photos a HEIC or JPEG). slideScanXml: the starting settings (SlideScan's for slides, none for photos). */
+  /** arw: the session's copy of the source file (an ARW for slides; for photos a HEIC or a Nikon NEF). slideScanXml: the starting settings (SlideScan's for slides, none for photos). */
   name: string; stem: string; dir: string; arw: string; xmp: string; startArwSha: string; slideScanXml: string;
   /** Absent in slide sessions set up before photo support: slide, ARW, 6000 × 4000, orientation from the sidecar. */
   kind?: 'slide' | 'photo'; raw?: boolean; frame?: { width: number; height: number }; orientation0?: number; source?: string;
+  /** NEF: quarter turns Camera Raw adds from Nikon's private data; and whether frame is still the file's own claim, to be settled by the first render. */
+  hiddenTurns?: number; frameUnconfirmed?: boolean;
   /** The original's SHA-256 when the session was set up (absent before 2026-12-20: the copy's, startArwSha, is the same by construction).
    *  protect: other existing files fingerprinted at setup, such as finished edits of the same picture, re-checked by verify. */
   sourceSha?: string; protect?: Array<{ path: string; sha: string; size: number }>;
   /** Pilot step 3. prepared: the copy Tedography prepared, which the session copy was made from. target: where delivery goes
    *  (set by start.ts; sessions without it cannot deliver). pending: the files an approval code covers. */
   prepared?: string;
-  target?: { kind: 'slide'; batchDir: string; workXmp: string; workXmpSha: string } | { kind: 'photo'; working: string; preparedName?: string; assetId?: string };
+  target?: { kind: 'slide'; batchDir: string; workXmp: string; workXmpSha: string } | { kind: 'photo'; working: string; preparedName?: string; assetId?: string; /** NEF: Import replaces the photo's display instead of adding a second photo */ replaces?: boolean };
   /** A delivery in progress: what has been written so far. Left in place if delivery fails or the process dies, so a retry is refused. */
   delivering?: { code: string; at: string; placed: Placed[] } | null;
   pending?: { code: string; jpg: string; jpgSha: string; psd: string | null; psdSha: string | null; rev: number; psState: string | null; at: string; framing?: FramingReport | null;
@@ -200,7 +203,7 @@ export class Session {
   private busy: string | null = null;
   constructor(public file: string) {
     this.s = JSON.parse(readFileSync(file, 'utf-8'));
-    setFrame(this.s.frame ?? SLIDE_FRAME);
+    setFrame(this.s.frame ?? SLIDE_FRAME, this.s.hiddenTurns);
     // Sessions started before the process-version fix: record the fix as a revision of its own.
     if (this.s.phase === 'raw' && getA(this.xml, 'crs:ProcessVersion') === null && this.s.rev > 0 && existsSync(this.s.xmp) && sha(this.s.xmp) === this.s.lastSidecarSha) {
       this.addRevision(`Camera Raw process version ${PROCESS_VERSION} (PhotoBridge fix: earlier renders used the 2003 process, which ignored exposure, contrast, highlights, shadows, whites, blacks, texture and dehaze)`, setA(this.xml, 'crs:ProcessVersion', PROCESS_VERSION));
@@ -221,8 +224,8 @@ export class Session {
   slider(name: string) {
     const sl = SLIDERS[name]; if (!sl) throw new Problem(`Unknown setting "${name}".`);
     const photo = this.s.raw === false;
-    if (photo && name === 'temperature') throw new Problem('This photo is a HEIC or JPEG: Camera Raw has no kelvin temperature for it. Use warmth (-100 to +100) instead. Nothing was changed.');
-    if (!photo && name === 'warmth') throw new Problem('warmth is for HEIC and JPEG photos; this is a RAW file: use temperature (kelvin). Nothing was changed.');
+    if (photo && name === 'temperature') throw new Problem('This photo is a HEIC: Camera Raw has no kelvin temperature for it. Use warmth (-100 to +100) instead. Nothing was changed.');
+    if (!photo && name === 'warmth') throw new Problem('warmth is for HEIC photos; this is a RAW file: use temperature (kelvin). Nothing was changed.');
     return photo && name === 'tint' ? { ...sl, key: 'IncrementalTint', min: -100, max: 100 } : sl;
   }
   get xml() { return this.s.revisions[this.s.rev]!.xml; }
@@ -296,11 +299,23 @@ export class Session {
     const notes = this.checkSidecar();
     let x = this.xml;
     for (const sl of Object.values(SLIDERS)) x = delA(x, `crs:${sl.key}`);
-    x = delA(x, 'crs:IncrementalTint');
+    x = setLens(delA(x, 'crs:IncrementalTint'), false);
     x = delA(x, 'crs:WhiteBalance');
     if (masksIn(x).ai + masksIn(x).other > 0) notes.push('Masks in the sidecar were kept (reset affects the global sliders only).');
     this.addRevision('reset adjustments', x);
     return notes;
+  }
+  /** NEF photos: Camera Raw's lens profile on or off. Taken back, with the reason, if Camera Raw has no profile for the lens. */
+  async setLensCorrection(on: boolean): Promise<string[]> {
+    this.requireRaw();
+    if (this.s.kind !== 'photo' || this.s.raw === false) throw new Problem('Lens correction is for NEF photos only: a slide is a scan, and a HEIC is already corrected by the phone. Nothing was changed.');
+    const notes = this.checkSidecar();
+    this.addRevision(`lens correction ${on ? 'on' : 'off'}`, setLens(this.xml, on));
+    if (!on) return notes;
+    await this.ensureRender();
+    const name = this.s.effective.LensProfileName;
+    if (!name) { this.rawUndo(); throw new Problem(`Camera Raw has no profile for this lens${nikonTags(this.s.arw).lens ? ` (${nikonTags(this.s.arw).lens})` : ''}, so lens correction was not applied. Nothing was changed.`); }
+    return [...notes, `Lens profile: ${name}.`];
   }
   setGeometry(g: Parameters<typeof changeGeometry>[1]): string[] {
     this.requireRaw();
@@ -328,6 +343,7 @@ export class Session {
       out[name] = getA(this.xml, `crs:${sl.key}`) ?? (this.s.effective[sl.key] ? `${this.s.effective[sl.key]} (default)` : 'default');
     }
     out.white_balance = getA(this.xml, 'crs:WhiteBalance') ?? 'As Shot';
+    if (this.s.kind === 'photo' && this.s.raw) out.lens_correction = getA(this.xml, 'crs:LensProfileEnable') === '1' ? `on (${this.s.effective.LensProfileName ?? 'not yet rendered'})` : 'off';
     const c = readCrop(this.xml, this.orientation0), d = displayedSize(c);
     out.process_version = `${getTop(this.xml, 'crs:ProcessVersion') ?? 'not set'} (last render: ${this.s.effective.ProcessVersion ?? 'not yet rendered'})`;
     return { settings: out, geometry: { orientation: c.orientation, straighten_angle: Number(c.angle.toFixed(3)), size: `${Math.round(d.width)} × ${Math.round(d.height)}` }, masks: masksIn(this.xml) };
@@ -341,7 +357,7 @@ export class Session {
       if (p?.doc) return { docId: this.s.render.docId, ms: 0 };
     }
     const t = performance.now();
-    const keys = [...Object.values(SLIDERS).map((s) => s.key), 'IncrementalTint', 'WhiteBalance', 'ProcessVersion'];
+    const keys = [...Object.values(SLIDERS).map((s) => s.key), 'IncrementalTint', 'WhiteBalance', 'LensProfileEnable', 'LensProfileName', 'ProcessVersion'];
     const r = await this.g.open<{ id: number; xmp: string; w: number; h: number }>('render', `app.displayDialogs = DialogModes.NO;
       var old = [], i; for (i = 0; i < app.documents.length; i++) if (docPath(app.documents[i]) === ${q(this.s.arw)}) old.push(app.documents[i].id);
       live(); var d = ${this.openJs(this.s.arw)}; if (docPath(d) !== ${q(this.s.arw)}) throw new Error('the picture did not open');
@@ -351,6 +367,10 @@ export class Session {
     for (const k of keys) eff[k] = effectiveValue(r.xmp, `crs:${k}`);
     // Camera Raw ignores a sidecar silently (it does for JPEGs), so check that the settings and the crop took effect.
     const off = keys.filter((k) => { const want = getA(this.xml, `crs:${k}`); return want !== null && k !== 'ProcessVersion' && (Number.isNaN(Number(want)) ? eff[k] !== want : eff[k] === null || Math.abs(Number(eff[k]) - Number(want)) > 1e-6); });
+    if (this.s.frameUnconfirmed && getA(this.xml, 'crs:HasCrop') !== 'True') { // a NEF's own size tags can be a few pixels off what Camera Raw makes of it
+      const o = readCrop(this.xml, this.orientation0).orientation, f = o >= 5 ? { width: r.h, height: r.w } : { width: r.w, height: r.h }, was = this.s.frame!;
+      if (Math.abs(f.width - was.width) <= 64 && Math.abs(f.height - was.height) <= 64) { this.s.frame = f; this.s.frameUnconfirmed = false; setFrame(f, this.s.hiddenTurns); this.save(); }
+    }
     const size = displayedSize(readCrop(this.xml, this.orientation0));
     if (off.length || Math.abs(size.width - r.w) > 3 || Math.abs(size.height - r.h) > 3) throw new Problem(`Camera Raw did not apply PhotoBridge's settings to this picture (${off.length ? `${off.join(', ')} not in effect` : `it rendered ${r.w} × ${r.h} px, expected about ${Math.round(size.width)} × ${Math.round(size.height)}`}). Stop and tell Ted: Claude Code needs to look at this.`);
     this.s.effective = eff; this.s.render = { docId: r.id, rev: this.s.rev }; this.save();
@@ -931,18 +951,22 @@ export class Session {
     this.s.counters.exports++; this.save();
     return { jpg, psd, report: await this.verify(jpg, psd) };
   }
+  /** ISO and lens of a NEF whose standard fields lack them: older Nikons keep these only in their private data. */
+  private get nikon() { return /\.nef$/i.test(this.s.arw) ? nikonTags(this.s.arw) : null; }
   /** Capture date, time zone, location and camera into the exported JPEG, for photos and slides alike (agreed for the pilot, 2026-12-20).
    *  A slide's dates are the scanning camera's clock and are copied unchanged; Tedography keeps the slide's real date itself.
    *  Pixels are already turned upright, so the JPEG's orientation is set to normal. The source copy is only read. */
   async copyMetadata(jpg: string) {
-    const r = await run('/usr/local/bin/exiftool', ['-n', '-overwrite_original', '-TagsFromFile', this.s.arw, ...META.map((t) => `-${t}`), '-GPS:all', '-Orientation=1', jpg] /* -n: exact values, not rounded for display */);
+    const nk = this.nikon, extra = nk ? [...(nk.iso ? [`-EXIF:ISO=${nk.iso}`] : []), ...(nk.lens ? [`-EXIF:LensModel=${nk.lens}`] : [])] : [];
+    const r = await run('/usr/local/bin/exiftool', ['-n', '-overwrite_original', '-TagsFromFile', this.s.arw, ...META.map((t) => `-${t}`), '-GPS:all', '-Orientation=1', ...extra, jpg] /* -n: exact values, not rounded for display */);
     if (r.code !== 0) throw new Problem(`The JPEG was exported, but copying the ${this.s.kind ?? 'slide'}'s metadata into it failed: ${(r.err || r.out).trim().slice(0, 200)}`);
   }
   /** Compares the JPEG's metadata with the source's, telling missing tags from changed ones; and checks the picture is upright exactly once.
    *  The one intended difference is the orientation tag, set to 1 because the pixels are turned upright. */
   async checkMetadata(jpg: string): Promise<string[]> {
     const read = async (f: string) => JSON.parse((await run('/usr/local/bin/exiftool', ['-json', '-n', ...META.map((t) => `-${t}`), '-GPSLatitude', '-GPSLongitude', '-GPSAltitude', '-Orientation', '-ImageWidth', '-ImageHeight', f])).out)[0];
-    const src = await read(this.s.arw), out = await read(jpg), lines: string[] = [], slide = this.s.kind !== 'photo';
+    const src = await read(this.s.arw), out = await read(jpg), lines: string[] = [], slide = this.s.kind !== 'photo', nk = this.nikon;
+    if (nk?.iso) src.ISO = nk.iso; if (nk?.lens) src.LensModel = nk.lens; // copied from Nikon's private data into the standard fields
     const tags = [...META, 'GPSLatitude', 'GPSLongitude', 'GPSAltitude'].map((t) => t.replace(/^EXIF:/, ''));
     const present = tags.filter((t) => src[t] !== undefined);
     const missing = present.filter((t) => out[t] === undefined), changed = present.filter((t) => out[t] !== undefined && !sameTag(t, src[t], out[t]));
@@ -1039,7 +1063,7 @@ export class Session {
     const t = this.s.target!, code = this.s.pending!.code;
     const where = t.kind === 'slide'
       ? `the JPEG and the master PSD into ${t.batchDir}, and your Camera Raw settings into the slide's working sidecar if it is still as SlideScan prepared it. Ted then uses Use Finished Edit as Display… → Replace in Tedography.`
-      : `the master PSD and settings into ${path.join(roots().masters, 'Digital Photos', t.working)}, then the JPEG into ${roots().returned} as ${names.photoJpg(t.working)(1)} (or the next free version). Ted then uses Import Edited Files in Tedography.`;
+      : `the master PSD and settings into ${path.join(roots().masters, 'Digital Photos', t.working)}, then the JPEG into ${roots().returned} as ${names.photoJpg(t.working)(1)} (or the next free version). Ted then uses Import Edited Files in Tedography${t.replaces ? ', which replaces this photo\'s display and keeps the earlier one for Restore' : ''}.`;
     const gen = this.s.removals?.length ? `\nGENERATED CONTENT: ${this.s.removals.map((x) => `"${x.name}"`).join(', ')} removed with Adobe Generative Fill, as Ted approved. Say so in what you show Ted.` : '';
     return `${gen}\n${framingProblem ? 'Describe the crop' : 'Include the framing'} in what you show Ted, with your reason for any crop (or for leaving the framing as it is).\n\nAPPROVAL CODE: ${code}\nIn ONE message, show Ted the result (what you changed, how to flip through the comparison in Preview) and ask for ONE approval, which accepts the picture and delivers it: he repeats the code ("approve ${code}"). If you offer choices to click, make them "Approve ${code}" and "Make changes". Don't ask separately whether he likes the picture. Delivery would place ${where}\nThe code covers exactly these files: any further edit cancels it, and request_delivery then gives a new one. Call waiting_for_ted now.`;
   }
@@ -1106,7 +1130,7 @@ export class Session {
     this.s.delivered = { at, code: p.code, files: placed, record: path.join(recDir, 'record.json') }; this.s.pending = null; this.s.delivering = null; this.save();
     record('deliveries.jsonl', { session: this.s.name, event: 'delivered', code: p.code, files: placed });
     const closed = await this.closeDocument();
-    const next = t.kind === 'slide' ? 'In Tedography, select the slide and use Use Finished Edit as Display… → Replace.' : 'In Tedography, open the Edit Queue and use Import Edited Files.';
+    const next = t.kind === 'slide' ? 'In Tedography, select the slide and use Use Finished Edit as Display… → Replace.' : `In Tedography, open the Edit Queue and use Import Edited Files.${t.replaces ? ' It replaces the photo\'s display; the earlier one stays available in Display History.' : ''}`;
     return `Delivered (each file checked after writing):\n${placed.map((f) => `- ${f.role}: ${f.path}`).join('\n')}${p.framing ? `\n${describeFraming(p.framing)}\nInclude this framing in your delivery report to Ted, with your reason for any crop.` : ''}${notes.length ? `\nNote: ${notes.join(' ')}` : ''}${closed ? `\n${closed.trim()}` : ''}\nNext, for Ted: ${next}`;
   }
   // ---- Several pictures in one sitting (change B) ----

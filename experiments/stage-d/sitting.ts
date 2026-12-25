@@ -5,6 +5,7 @@ import { execFile, execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { names, roots, tedRoot } from './delivery.ts';
+import { nefProblem, trashedNef } from './nef.ts';
 import { Problem, sha, type State } from './session.ts';
 import { record, rows, TRIALS } from './store.ts';
 
@@ -59,9 +60,9 @@ export function waitingItems(known = knownSessions()): Waiting[] {
     for (const e of entries) { const n = (e.exportedFilename ?? e.originalFilename).toLowerCase(); if (files.has(n)) byName.set(n, [...(byName.get(n) ?? []), e]); }
     for (const [n, es] of byName) {
       const file = path.join(R.activeEdits, files.get(n)!), e = es.at(-1)!, ext = path.extname(file).toLowerCase();
-      const supported = ['.heic', '.heif'].includes(ext) && es.length === 1;
+      const bad = ext === '.nef' ? nefProblem(file) : null, supported = ['.heic', '.heif', '.nef'].includes(ext) && es.length === 1 && !bad;
       out.push({ kind: 'photo', name: e.originalBasename ?? path.basename(e.originalFilename, path.extname(e.originalFilename)), file, preparedAt: e.exportedAt ?? birth(file), note: e.note ?? '',
-        original: e.originalFilename, where: path.basename(file), beside: namedAfter(R.activeEdits, e.originalBasename ?? path.basename(file, ext), path.basename(file)), supported, why: supported ? undefined : es.length > 1 ? `the Edit Queue lists it ${es.length} times` : `${ext.slice(1).toUpperCase()} files are not supported yet`, sessions: supported ? same(file) : [] });
+        original: e.originalFilename, where: path.basename(file), beside: namedAfter(R.activeEdits, e.originalBasename ?? path.basename(file, ext), path.basename(file)), supported, why: supported ? undefined : es.length > 1 ? `the Edit Queue lists it ${es.length} times` : bad ? bad.replace(/\.$/, '') : `${ext.slice(1).toUpperCase()} files are not supported yet`, sessions: supported ? same(file) : [] });
     }
   }
   // start.ts's own rule, checked in advance so that list_waiting doesn't offer a photo that can't start: exactly one file in Media
@@ -69,7 +70,7 @@ export function waitingItems(known = knownSessions()): Waiting[] {
   const toCheck = out.filter((w) => w.kind === 'photo' && w.supported && w.original && !w.sessions.some((k) => k.state !== 'closed'));
   if (toCheck.length) {
     const found = existsSync(R.media) ? execFileSync('/usr/bin/find', [R.media, '-type', 'f', '(', ...toCheck.flatMap((w, i) => [...(i ? ['-o'] : []), '-iname', w.original!]), ')'], { encoding: 'utf-8', maxBuffer: 1 << 26 })
-      .split('\n').filter((f) => f && !f.slice(R.media.length).split('/').some((x) => x.startsWith('.'))) : [];
+      .split('\n').filter((f) => f && !f.slice(R.media.length).split('/').some((x) => x.startsWith('.')) && !trashedNef(f, R.media)) : [];
     for (const w of toCheck) {
       const named = found.filter((f) => path.basename(f).toLowerCase() === w.original!.toLowerCase()), size = statSync(w.file).size;
       let h: string | null = null; const same = named.filter((f) => statSync(f).size === size && sha(f) === (h ??= sha(w.file)));
@@ -117,7 +118,7 @@ export function describeWaiting(current: { name: string; stem: string; state: Se
 
 /** start_editing's choice: the one waiting item (or unfinished session) the name means. Refuses, listing them, if several match. */
 export function resolve(name: string): { item: Waiting | null; resume: Known | null } {
-  const want = name.trim().toLowerCase().replace(/\.(heic|heif|arw|jpe?g)$/, '');
+  const want = name.trim().toLowerCase().replace(/\.(heic|heif|arw|nef|jpe?g)$/, '');
   const known = knownSessions(), items = waitingItems(known);
   const matches = items.filter((w) => [w.name, path.basename(w.file, path.extname(w.file)), `${path.basename(path.dirname(path.dirname(w.file)))}/${w.name}`].some((n) => n.toLowerCase() === want));
   const sessions = known.filter((k) => (k.state === 'unfinished' || k.state === 'set aside' || k.state === 'interrupted delivery') && !matches.some((m) => m.sessions.includes(k)) && [k.name, k.s.stem, k.s.stem.replace(/__tdg[0-9a-f]+$/, '')].some((n) => n.toLowerCase() === want));
@@ -166,7 +167,20 @@ export async function checkImport(s: State, originals: string[]): Promise<Import
   const lines: string[] = [], hash = (f: string) => { try { return sha(f); } catch { return null; } };
   let outcome: ImportOutcome, importedFile: string | null = null;
   const thumb = (h: string) => existsSync(path.join(tedRoot(), 'Derived/thumbnails', `${h}.jpg`));
-  if (s.target.kind === 'photo') {
+  if (s.target.kind === 'photo' && s.target.replaces) {
+    // A NEF photo: Import stores the JPEG as the photo's display, in the hidden display folder beside the NEF, and adds no second photo.
+    const dir = path.join(path.dirname(s.source!), '.tedography-display'), stem = path.basename(s.source!, path.extname(s.source!)), want = path.join(dir, `${stem}__${jpg.sha.slice(0, 12)}.jpg`);
+    const all = existsSync(dir) ? readdirSync(dir).filter((n) => !hidden(n) && n.toLowerCase().startsWith(`${stem.toLowerCase()}__`)).map((n) => path.join(dir, n)).sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs) : [];
+    const waiting = existsSync(jpg.path);
+    if (existsSync(want) && hash(want) === jpg.sha) {
+      importedFile = want; outcome = all[0] === want && !waiting ? 'verified' : 'ambiguous';
+      lines.push(`Replaced: Tedography's display ${path.basename(want)} is identical to the delivered JPEG (SHA-256 ${jpg.sha.slice(0, 12)}…).`);
+      if (all[0] !== want) lines.push(`But a newer display file exists (${path.basename(all[0]!)}).`);
+      if (waiting) lines.push(`But ${jpg.path} is still in Exported TIFFs too: Import normally moves it.`);
+    } else if (existsSync(want)) { outcome = 'failed'; lines.push(`FAILED: ${path.basename(want)} has the delivery's name but not its content.`); }
+    else if (waiting && hash(jpg.path) === jpg.sha) { outcome = 'not imported yet'; lines.push(`Not imported yet: ${path.basename(jpg.path)} is still waiting in Exported TIFFs, unchanged. In Tedography's Edit Queue, click Import Edited Files.`); }
+    else { outcome = 'ambiguous'; lines.push(`Ambiguous: ${path.basename(jpg.path)} is neither waiting in Exported TIFFs${waiting ? ' unchanged' : ''} nor stored as this photo's display in ${dir}.`); }
+  } else if (s.target.kind === 'photo') {
     const base = path.basename(jpg.path), waiting = existsSync(jpg.path), waitingSame = waiting && hash(jpg.path) === jpg.sha;
     const beside = s.source ? path.join(path.dirname(s.source), base) : null;
     let found = beside && existsSync(beside) ? [beside] : await findNamed(roots().media, base);

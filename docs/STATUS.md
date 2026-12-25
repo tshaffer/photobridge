@@ -1167,3 +1167,31 @@ During the first real batch (DSC02598, DSC02599, DSC02601), Ted asked for this i
 - Pictures come in Ted's order. A batch begun with the earlier order goes on in the new one.
 - The tools and their inputs are unchanged (43), so no new plugin is needed. A service restart is.
 - Delivery, approval codes, file checks and originals are untouched.
+
+## Nikon RAW (NEF) support (25 December 2026, Ted's request)
+Ted accepted four decisions: one library entry per NEF and JPEG pair; matching on capture time and picture number, confirmed by him; an import replaces the display for NEF photos only (HEIC is unchanged); AI Denoise left out for now.
+
+**What Ted's NEF files are like (all from one Nikon D70)**
+- Of 1,319 files named `.NEF`, 959 are RAW files; the others are JPEGs and web pages. There are 632 different shots. Files are judged by content, not name (`nef.ts`).
+- Camera Raw renders 3008 × 2000, although the tags say 3040 × 2014.
+- **Hidden rotation:** 88 shots are turned only in Nikon Capture's own data, with a normal orientation tag. Camera Raw applies that turn on top of the sidecar's orientation, and crops count in the unturned frame. `sidecar.ts` translates between the two.
+- Camera Raw ignores crops made in Nikon Capture, so editing starts from the whole frame.
+- ISO and lens are only in the maker notes. They are read from there and written into the JPEG.
+- Lens correction works through the sidecar where Adobe has a profile. It has none for the AF 70-210mm f/4.
+- AI Denoise switched on through the sidecar has no effect.
+
+**What changed:** the same tools (43), with `lens_correction` added to `raw_set_settings`, so the ChatGPT plugin must be refreshed. DustMagic is skipped unless Ted asks. `check_import` looks for the replaced display beside the NEF.
+
+**Tedography:** on the branch `nef-support`, in the separate folder `~/src/tedography-nef`.
+
+**Tests, on disposable copies:** nef-test L1, L4, L6 and L9, 24/24 each (L4 and L9 before the Trash change below); batch-test 55/55; sitting-test 55/55; delivery-ps-test slide 20/20 and photo 20/20; framing-test landscape 14/14 and slide 16/16; photo-test 15/15; delivery-test 36/36; selfcheck-test 23/23; failure-test 22/22. Tedography: API 200/200, web 39/39.
+
+**Whole round trip,** in a separate test library with its own database and folders (`~/PhotoBridgeTrials/nef-pilot`), using copies of five pilot photos: attach, export, a batch edit through PhotoBridge's tools, delivery, import, `check_import`, restore the original, restore the edit. Continue Photoshop Edit (with a stand-in for the hand-exported JPEG), Rotate and Trash were checked on one of them. The edits used fixed test settings, so they say nothing about how good ChatGPT's edits are.
+
+**Defect found and fixed:** a NEF detached and attached again was refused, because the copy in Trash counted as a second original. NEFs in Trash are now ignored. HEIC keeps the stricter rule.
+
+**Known limits:** ChatGPT isn't shown the existing JPEG, so a crop or color correction made in it years ago isn't known to it (seen on `_DSC4430`). Only D70 files were available, so other Nikon cameras are untested.
+
+**Pilot (25 December 2026):** Ted and ChatGPT completed all five photos in the test library, one alone and four as a batch. See PHASE2_TIMING.md.
+
+**Not yet done:** anything in Ted's real library. No version made by hand was imported during the pilot (Continue Photoshop Edit).

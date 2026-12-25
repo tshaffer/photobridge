@@ -4,7 +4,12 @@
 /** The captured picture's size before orientation: 6000 × 4000 for the slide scans (SlideScan's crop math); a photo's own size otherwise. Set per session. */
 export const SLIDE_FRAME = { width: 6000, height: 4000 };
 export let FRAME = { ...SLIDE_FRAME };
-export function setFrame(f: { width: number; height: number }) { FRAME = { width: f.width, height: f.height }; }
+/** Quarter turns clockwise that Camera Raw adds by itself, on top of the sidecar's orientation: old NEFs rotated in Nikon's software
+ *  keep the turn only in Nikon's private data (found 2026-12-25). Crops still count in the unturned frame. A Crop's orientation is
+ *  always the one displayed; readCrop and writeCrop translate, so nothing else needs to know. */
+let HIDDEN = 0;
+export function setFrame(f: { width: number; height: number }, hiddenTurns = 0) { FRAME = { width: f.width, height: f.height }; HIDDEN = ((hiddenTurns % 4) + 4) % 4; }
+const turned = (o: number, quarters: number) => { for (let i = 0; i < ((quarters % 4) + 4) % 4; i++) o = CW[o] ?? o; return o; };
 
 export interface Slider { key: string; min: number; max: number; dp: number; signed: boolean; what: string }
 export const SLIDERS: Record<string, Slider> = {
@@ -14,10 +19,10 @@ export const SLIDERS: Record<string, Slider> = {
   shadows: { key: 'Shadows2012', min: -100, max: 100, dp: 0, signed: true, what: '' },
   whites: { key: 'Whites2012', min: -100, max: 100, dp: 0, signed: true, what: '' },
   blacks: { key: 'Blacks2012', min: -100, max: 100, dp: 0, signed: true, what: '' },
-  temperature: { key: 'Temperature', min: 2000, max: 50000, dp: 0, signed: false, what: 'kelvin; RAW files (slides) only' },
+  temperature: { key: 'Temperature', min: 2000, max: 50000, dp: 0, signed: false, what: 'kelvin; RAW files only (slides and NEF photos)' },
   // Camera Raw has no kelvin white balance for HEIC and JPEG: relative warmth and tint instead (-100 to +100).
-  warmth: { key: 'IncrementalTemperature', min: -100, max: 100, dp: 0, signed: true, what: 'relative white balance; photos (HEIC, JPEG) only, instead of temperature' },
-  tint: { key: 'Tint', min: -150, max: 150, dp: 0, signed: true, what: '(photos: -100 to +100)' },
+  warmth: { key: 'IncrementalTemperature', min: -100, max: 100, dp: 0, signed: true, what: 'relative white balance; HEIC photos only, instead of temperature' },
+  tint: { key: 'Tint', min: -150, max: 150, dp: 0, signed: true, what: '(HEIC photos: -100 to +100)' },
   texture: { key: 'Texture', min: -100, max: 100, dp: 0, signed: true, what: '' },
   clarity: { key: 'Clarity2012', min: -100, max: 100, dp: 0, signed: true, what: '' },
   dehaze: { key: 'Dehaze', min: -100, max: 100, dp: 0, signed: true, what: '' },
@@ -131,6 +136,12 @@ export function keepAdobeColor(xml: string): string {
   return xml[end] === '/' ? `${xml.slice(0, end)}>\n${ADOBE_COLOR}\n  </rdf:Description>${xml.slice(end + 2)}` : `${xml.slice(0, end + 1)}\n${ADOBE_COLOR}${xml.slice(end + 1)}`;
 }
 
+/** Camera Raw's own lens profile, chosen from the lens the file names, with its color-fringe correction. */
+export function setLens(xml: string, on: boolean): string {
+  if (!on) return ['LensProfileEnable', 'LensProfileSetup', 'AutoLateralCA'].reduce((x, k) => delA(x, `crs:${k}`), xml);
+  return setA(setA(setA(xml, 'crs:LensProfileEnable', '1'), 'crs:LensProfileSetup', 'LensDefaults'), 'crs:AutoLateralCA', '1');
+}
+
 /** AI masks (Mask/Image) that need the .acr file; other masks, for information. */
 export function masksIn(xml: string): { ai: number; other: number } {
   const ai = (xml.match(/crs:What="Mask\/Image"/g) ?? []).length;
@@ -143,11 +154,11 @@ export interface Crop { orientation: number; left: number; top: number; right: n
 /** defaultOrientation: the file's own orientation, used until the sidecar sets one. */
 export function readCrop(xml: string, defaultOrientation = 1): Crop {
   const n = (k: string, d: number) => { const v = getA(xml, k); return v === null ? d : Number(v); };
-  return { orientation: n('tiff:Orientation', defaultOrientation), left: n('crs:CropLeft', 0), top: n('crs:CropTop', 0), right: n('crs:CropRight', 1), bottom: n('crs:CropBottom', 1), angle: n('crs:CropAngle', 0) };
+  return { orientation: turned(n('tiff:Orientation', defaultOrientation), HIDDEN), left: n('crs:CropLeft', 0), top: n('crs:CropTop', 0), right: n('crs:CropRight', 1), bottom: n('crs:CropBottom', 1), angle: n('crs:CropAngle', 0) };
 }
 export function writeCrop(xml: string, c: Crop): string {
   const f = (v: number) => (Math.round(v * 1e6) / 1e6).toFixed(6);
-  let x = setA(xml, 'tiff:Orientation', String(c.orientation));
+  let x = setA(xml, 'tiff:Orientation', String(turned(c.orientation, -HIDDEN)));
   x = setA(x, 'crs:HasCrop', 'True');
   for (const [k, v] of [['CropTop', c.top], ['CropLeft', c.left], ['CropBottom', c.bottom], ['CropRight', c.right], ['CropAngle', c.angle]] as const) x = setA(x, `crs:${k}`, f(v));
   return x;

@@ -32,7 +32,8 @@ const { startService } = await import('./service.ts'); const { server, url } = a
 const c = new Client({ name: 'delivery-ps-test', version: '0' }); await c.connect(new StreamableHTTPClientTransport(new URL(url)));
 const call = async (n: string, a: object = {}) => { const r: any = await c.callTool({ name: n, arguments: a as any }); return { t: r.content.filter((x: any) => x.type === 'text').map((x: any) => x.text).join(' | '), err: !!r.isError }; };
 
-const previews = () => Number(execFileSync('osascript', ['-l', 'JavaScript', '-e', `Application('Preview').documents().filter(function(d){ try { return d.path().indexOf(${JSON.stringify(BASE + '/')})===0; } catch(e){ return false; } }).length`], { encoding: 'utf-8' }));
+// Preview can refuse a question while its windows are closing, so ask again before giving up.
+const previews = () => { for (let n = 0; ; n++) try { return Number(execFileSync('osascript', ['-l', 'JavaScript', '-e', `Application('Preview').documents().filter(function(d){ try { return d.path().indexOf(${JSON.stringify(BASE + '/')})===0; } catch(e){ return false; } }).length`], { encoding: 'utf-8' })); } catch (e) { if (n === 4) throw e; execFileSync('sleep', ['1']); } };
 let r = await call('deliver', { approval_code: 'K7Q2' }); check('deliver before any code: refused', r.err && /request_delivery first/.test(r.t), r.t);
 r = await call(which === 'slide' ? 'raw_set_settings' : 'raw_set_settings', { exposure: 0.3, preview_long_edge: 800 }); check('an edit', !r.err, r.err ? r.t : '');
 r = await call('waiting_for_ted', { kind: 'approval', about: 'test' }); check(which === 'slide' ? 'slide, color review before DustMagic: no delivery reminder' : 'photo in the RAW phase: reminded to prepare delivery first', /call request_delivery now/.test(r.t) === (which === 'photo'), r.t);

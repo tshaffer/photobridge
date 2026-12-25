@@ -294,3 +294,16 @@ Ted named it directly ("Edit DSC02954"); ChatGPT called start_editing without li
 - **Putting off worked:** DustMagic on DSC02598 was postponed, the slide kept, and taken up again last.
 
 **Claude Code's independent check:** all delivered files match the record; each display is identical to the JPEG; the ARW is identical in all three places; sRGB, orientation normal. PhotoBridge's self-check agrees, 3 of 3 clean, and found the earlier displays kept for Restore.
+
+## Nikon NEF pilot: _DSC1299, then _DSC1302, _DSC1612, _DSC4430, _DSC1561 (test library)
+
+25 December 2026, from ChatGPT with a new plugin, in the separate test library.
+
+- **One photo (_DSC1299):** start to delivered 22:21:50 → 22:33:10 UTC, 11.3 min, including Ted's reviews. `check_import` followed at 22:34:07.
+- **Batch, unattended part:** 22:42:30 → about 22:48, under 6 min for four photos, without a stop or a failed call.
+- **Batch, with Ted:** first final review 22:53:56, last import verified by 23:04:03. All four were approved at the first code, with no revisions.
+- **ChatGPT + tools, as ChatGPT reported it:** 1.0, 1.0, 0.8 and 2.0 min.
+
+**Claude Code's independent check, 33/33:** NEFs and previous JPEGs identical to the copies made before the pilot; each display is identical to a delivered JPEG; masters and settings match their records; masters 16-bit and the same size as the JPEG; sRGB, upright, ISO and dates present; still five photos, dates and album kept.
+
+**Against the existing JPEGs:** all five edits are cropped, and all five are darker on average. _DSC1561, chosen as already good, came out noticeably redder. ChatGPT isn't shown the existing JPEG. _DSC4430 has less noise than its JPEG with ordinary noise reduction, so nothing here calls for AI Denoise.

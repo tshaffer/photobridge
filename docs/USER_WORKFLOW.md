@@ -6,7 +6,7 @@ Up to date as of 25 December 2026.
 
 ## At a glance
 
-| | Digital photo (HEIC) | Slide |
+| | Digital photo (HEIC or Nikon NEF) | Slide |
 |---|---|---|
 | **1. Prepare in Tedography** | **Add to Edit Queue**, then **Export** in the Edit Queue | **Prepare for PhotoBridge** |
 | **2. Tell ChatGPT** | "Edit IMG_1234" | "Edit DSC01234" |
@@ -30,10 +30,22 @@ The first time you open the app, or after it has been updated, macOS may ask whe
 2. In the **Edit Queue**, click **Export**.
 3. In ChatGPT, say "Edit IMG_1234".
 4. Review the finished picture in Preview (see below). ChatGPT gives you a code with it. Reply "approve" and the code to accept and deliver it, or ask for changes.
-5. In the **Edit Queue**, click **Import Edited Files**. The edit becomes a new photo beside the original.
+5. In the **Edit Queue**, click **Import Edited Files**. A HEIC edit becomes a new photo beside the original. A Nikon edit replaces the photo's display (see below).
 6. Tell ChatGPT "Imported". PhotoBridge checks everything, and ChatGPT tells you the result.
 
-Only HEIC photos work. JPEGs aren't supported.
+HEIC photos and Nikon RAW files (NEF) work. JPEGs aren't supported.
+
+### Nikon RAW photos
+
+If the library has only the JPEG, attach its NEF first: in Tedography's **Import** dialog, click **Attach Nikon RAW Files…**, enter the folder, check the pairs and attach them. You do this once per photo. Then edit the photo as above. What differs from HEIC:
+
+- ChatGPT edits the NEF, not the JPEG. The finished edit replaces what Tedography shows, and there is no second photo.
+- The photo keeps its date, albums, people and caption.
+- To go back, select the photo and choose **Display History…**, then **Restore…**. Nothing is deleted.
+- To carry on by hand, choose **Continue Photoshop Edit**.
+- DustMagic isn't used unless you ask for it.
+- Editing starts from the whole frame. Crops made in Nikon Capture aren't carried over.
+- Camera Raw's AI Denoise isn't available to ChatGPT. Its ordinary noise reduction is.
 
 ## Editing a slide
 
@@ -142,7 +154,8 @@ For small spots, ChatGPT can use a different tool that stays on your Mac. Scratc
 
 ## Changing your mind after delivery
 
-- **Photo:** delete the edited copy in Tedography. Your original is still there.
+- **HEIC photo:** delete the edited copy in Tedography. Your original is still there.
+- **Nikon photo:** choose **Display History…** in Tedography and restore the earlier display.
 - **Slide:** choose **Display History…** in Tedography and restore the earlier display.
 
 PhotoBridge can't yet revise a picture it has already delivered.
