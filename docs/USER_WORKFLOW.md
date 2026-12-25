@@ -47,7 +47,7 @@ Only HEIC photos work. JPEGs aren't supported.
 
 ## Editing several pictures as a batch
 
-ChatGPT does most of the work while you're away, and you review the pictures together when you're back. A batch holds up to 20 pictures, slides and photos mixed if you like. Start with 5 or 6.
+ChatGPT prepares all the pictures while you're away. Then you complete them with it, one at a time. A batch holds up to 20 pictures, slides and photos mixed if you like. Start with 5 or 6.
 
 **Start it**
 1. Prepare the pictures in Tedography:
@@ -55,24 +55,28 @@ ChatGPT does most of the work while you're away, and you review the pictures tog
    - **Photos:** add them to the Edit Queue and click **Export**.
 2. Open PhotoBridge and paste the request into ChatGPT: "Edit these slides as a batch: T001/DSC02595, T001/DSC02596". For photos, name them the same way, or say "Edit everything that's waiting as a batch".
 3. **Slides: stay for the first one.** ChatGPT shows you its color and crop. Say what you'd change, such as "keep the violet cast". It uses that for the others too.
-4. Leave. ChatGPT does the color and crop on the other slides, and edits any photos completely.
+4. Leave. ChatGPT does the color and crop on the other slides, and edits any photos completely. Nothing opens on your screen. It tells you when they're all ready.
 
-**First visit (slides)**
-1. Say "I'm back" or "What's ready?".
-2. For each slide, review the color and crop, then clean it in DustMagic. ChatGPT goes straight on to the next one.
-3. When it says you can go, it finishes the slides without you: shadows, noise and other local corrections.
+**Complete the pictures, one at a time**
 
-**Final approvals**
-1. Say "I'm back".
-2. Each finished picture opens in Preview with its own approval code. Reply "approve" and the code, or ask for changes. The next one follows.
-3. In Tedography, **Replace** each slide's display, and import the photos.
-4. Tell ChatGPT "Replaced" or "Imported". It checks them all.
+Say "I'm ready". ChatGPT takes the pictures in your order and completes each one before it opens the next. For a slide:
+1. Review the color and crop in Preview. This is skipped if you've already approved them, as with the first slide.
+2. Clean the slide in DustMagic, then tell ChatGPT you're done.
+3. ChatGPT makes the last corrections and opens the finished picture in Preview, with its approval code.
+4. Reply "approve" and the code to deliver it, or ask for changes.
+5. In Tedography, choose **Use Finished Edit as Display…**, then **Replace**. Tell ChatGPT "Replaced".
+6. ChatGPT checks it and opens the next slide.
+
+A photo is already finished, so it starts at step 4. In step 5, use **Import Edited Files** in the Edit Queue instead.
 
 **Good to know**
 - **Nothing is delivered without you.** Each picture needs its own code, and ChatGPT gets the code only when the picture is on your screen.
-- **Say "later"** to put a picture off, or name any picture to work on it by itself.
+- **Ask for changes at any point.** The next picture waits.
+- **Say "set this one aside"** to put a picture off. It keeps your work, and ChatGPT goes on to the next. It's offered again when you ask what's left.
+- **To go on before replacing a picture in Tedography,** say so. ChatGPT reminds you at the end.
+- **You can stop after any picture** and say "I'm ready" later.
 - **A picture that can't be done is left out,** and ChatGPT tells you why.
-- **If ChatGPT stops partway,** say "continue the batch". Nothing is lost, even after quitting PhotoBridge.
+- **If ChatGPT stops during the preparation,** say "continue the batch". Nothing is lost, even after quitting PhotoBridge.
 - PhotoBridge keeps the Mac awake while ChatGPT works on a batch, for up to half an hour after its last step. Leave the lid open, and PhotoBridge running.
 - A sign-in lasts 4 hours. If it runs out, sign in and say "continue the batch".
 
@@ -96,7 +100,7 @@ ChatGPT does most of the work while you're away, and you review the pictures tog
 | Say | What happens |
 |---|---|
 | "Edit these as a batch: …" | Edits several pictures, mostly while you're away |
-| "I'm back" or "What's ready?" | Shows you the next batch picture that needs you |
+| "I'm ready" or "What's ready?" | Takes up the next batch picture with you |
 | "Continue the batch" | Goes on without you, if ChatGPT stopped |
 | "What's waiting?" | Lists the pictures you've prepared or exported, and any you've set aside |
 | "Edit IMG_1234" | Starts that picture, or picks it up where you left off |

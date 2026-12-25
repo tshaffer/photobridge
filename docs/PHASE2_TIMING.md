@@ -281,3 +281,16 @@ Ted named it directly ("Edit DSC02954"); ChatGPT called start_editing without li
 - PhotoBridge's "Ted's reviews and other waits" (17.4 and 28.2 min for the second and third) includes the time set aside, so it isn't comparable.
 
 **Claude Code's independent check, all six slides:** all five delivered files match the record; each display is identical to the JPEG; the earlier display is in Trash for Restore; the ARW is identical in all three places; sRGB, orientation normal, capture date present. PhotoBridge's self-check agrees: 6 of 6 clean.
+
+## First real batch: DSC02598, DSC02599, DSC02601 (slides, T001)
+
+25 December 2026, with the batch tools as first built (`start_batch`, `batch_next`), started from Tedography's request. During it Ted asked for each slide to be completed before the next, and had ChatGPT work that way from DSC02599 on.
+
+- **Start → first color check:** 14:22:05 → 14:23:13 UTC, 1.1 min. Ted approved it; the other two slides were ready 1.2 min after that (14:24:58 → 14:26:07), without a stop or a failed call.
+- **Whole batch, start → last replacement verified:** 44.3 min (14:22:05 → 15:06:23).
+- **Taken up with Ted → delivered:** DSC02599 17.4 min (its highlight recovery was undone after his review; long waits), DSC02601 6.9 min, DSC02598 6.5 min.
+- **ChatGPT + tools per slide:** 1.8, 2.2 and 3.6 min (DSC02599, DSC02601, DSC02598). Lower than the trial's 3.7 to 4.2 min.
+- **Changes after review:** DSC02599's sky in RAW. DSC02598's horizon color at the final approval; the first code (YUA7) lapsed and a new one was issued.
+- **Putting off worked:** DustMagic on DSC02598 was postponed, the slide kept, and taken up again last.
+
+**Claude Code's independent check:** all delivered files match the record; each display is identical to the JPEG; the ARW is identical in all three places; sRGB, orientation normal. PhotoBridge's self-check agrees, 3 of 3 clean, and found the earlier displays kept for Restore.

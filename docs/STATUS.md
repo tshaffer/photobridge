@@ -1146,7 +1146,7 @@ Ted decided not to build this yet. Tested on disposable copies of **one** photo 
 ## Batches (25 December 2026, Ted's request)
 Several pictures edited while Ted is away and reviewed when he is back. A trial with no new code (PHASE2_TIMING.md) showed that ChatGPT works through three slides without stopping. Two new tools, so 43 in all: **a new ChatGPT plugin is needed.**
 - **`start_batch`** takes the pictures' names. **`batch_next`** puts the current batch picture away and opens the next one with exact instructions, until it says stop.
-- **Order.** Slide: color (ChatGPT) → review (Ted: color, then DustMagic) → finish (ChatGPT) → final (Ted: approval code). Photo: finish → final.
+- **Order (changed the same day, see below).** Slide: color (ChatGPT) → review (Ted: color, then DustMagic) → finish (ChatGPT) → final (Ted: approval code). Photo: finish → final.
 - **First slide first.** Its color is shown to Ted before the others are started, because in the trial the same color judgment was repeated before he had seen any. What he says is passed on as `guidance`.
 - **`batch.ts`** keeps only the plan (`batch.json` in the trials folder). Each picture is an ordinary session, so a batch survives a restart, and any picture can still be named by itself. Stages are corrected on reading for anything done outside the batch.
 - **Approval codes are held.** In `request_delivery` without Ted, the code is issued but not told to ChatGPT, and `deliver` refuses it until `batch_next` has opened the comparison for him. The finished picture is put away without being saved again, because the code covers exactly that PSD.
@@ -1158,3 +1158,12 @@ Several pictures edited while Ted is away and reviewed when he is back. A trial 
 **Tests:** `batch-test.ts`, three slides and a photo through Photoshop, Preview and DustMagic's automatic mode, 51/51. The other tests are unchanged and pass. **Not yet used from ChatGPT.** ChatGPT decides itself whether Ted is here (`ted_is_here`), so a wrong answer could show a code early; delivery still needs Ted to repeat it.
 
 **Tedography:** right-click several slides → **Prepare … Slides for PhotoBridge…** prepares them one after another and gives the request to copy into ChatGPT.
+
+### Batch order changed: each picture completed before the next (25 December 2026, Ted's preference)
+During the first real batch (DSC02598, DSC02599, DSC02601), Ted asked for this instead of DustMagic on all slides first and the finishing afterwards. The preparation without him is unchanged.
+- **Slide:** color (ChatGPT) → review, now everything with Ted: color review unless already approved, DustMagic, last corrections, approval code, delivery, Replace, `check_import`. **Photo:** finish → final, as before, then import and `check_import`.
+- **Enforced, not only instructed:** with Ted, `batch_next` "done" is refused until the picture is delivered and `check_import` has verified it. The refusal says what is left. "later" puts a picture off at any point (a current approval code is kept, held), or goes on before Replace when Ted asks; unchecked deliveries are listed at the end.
+- `dustmagic_finish`, `deliver` and `check_import` say what comes next in a batch, because ChatGPT may keep the older tool descriptions.
+- Pictures come in Ted's order. A batch begun with the earlier order goes on in the new one.
+- The tools and their inputs are unchanged (43), so no new plugin is needed. A service restart is.
+- Delivery, approval codes, file checks and originals are untouched.
