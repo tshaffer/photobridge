@@ -1190,8 +1190,21 @@ Ted accepted four decisions: one library entry per NEF and JPEG pair; matching o
 
 **Defect found and fixed:** a NEF detached and attached again was refused, because the copy in Trash counted as a second original. NEFs in Trash are now ignored. HEIC keeps the stricter rule.
 
-**Known limits:** ChatGPT isn't shown the existing JPEG, so a crop or color correction made in it years ago isn't known to it (seen on `_DSC4430`). Only D70 files were available, so other Nikon cameras are untested.
+**Known limits:** Only D70 files were available, so other Nikon cameras are untested.
 
 **Pilot (25 December 2026):** Ted and ChatGPT completed all five photos in the test library, one alone and four as a batch. See PHASE2_TIMING.md.
 
-**Not yet done:** anything in Ted's real library. No version made by hand was imported during the pilot (Continue Photoshop Edit).
+**Real library:** _DSC4106 completed and verified the same day, after `nef-support` was merged into Tedography.
+
+**Not yet done:** no version made by hand has been imported (Continue Photoshop Edit).
+
+### The library JPEG shown to ChatGPT (25 December 2026, Ted's request)
+All six NEF edits so far were darker than the JPEG they replaced, because ChatGPT never saw it. `reference.ts`:
+- **Finds the JPEG** beside the library's NEF when the session starts: the same name, or else the one JPEG with the same picture number and capture time. A NEF imported by itself has none, and works as before.
+- **Shows it** with `start_editing`, `start_batch` and `batch_next`, asking ChatGPT to match what is good in it before improving on it.
+- **Measures every whole preview and the finished JPEG** against it. The two pictures are lined up first, so that different crops don't distort the result, and only the area both show is compared. At 2.5 or more darker (Lab lightness, 0 to 100) it says CLEARLY DARKER. It is advice: it never blocks an edit or a delivery.
+- **Measured on the six finished edits:** _DSC1302 -3.3, _DSC1612 -7.2, _DSC1299 -2.9, _DSC4430 -3.5, _DSC1561 -3.8, _DSC4106 -5.6.
+- The average can miss one dark face in a picture that is otherwise bright; ChatGPT is told to judge faces by eye.
+- The tools and their inputs are unchanged (43), so no new plugin is needed. A service restart is.
+
+**Tests:** nef-test L1 and L4 32/32 each (with a JPEG) and L6 (without one); a NEF batch 4/4; batch-test 55/55; delivery-ps-test slide 20/20 and photo 20/20; sitting-test 55/55. **Not yet used from ChatGPT.**

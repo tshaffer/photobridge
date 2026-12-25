@@ -10,6 +10,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { roots } from './delivery.ts';
 import { trashedNef } from './nef.ts';
+import { findReference } from './reference.ts';
 import { sha, type State } from './session.ts';
 import { TRIALS } from './store.ts';
 
@@ -21,7 +22,7 @@ if (!existsSync(prepared)) fail(`${prepared} not found (is the drive connected?)
 const stem = path.basename(prepared, path.extname(prepared));
 const inside = (f: string, d: string) => path.relative(d, f) !== '' && !path.relative(d, f).startsWith('..') && !path.isAbsolute(path.relative(d, f));
 const findCase = (dir: string, base: string) => existsSync(dir) ? readdirSync(dir).filter((n) => n.toLowerCase() === base.toLowerCase()).map((n) => path.join(dir, n)) : [];
-let args: string[], target: State['target'];
+let args: string[], target: State['target'], libraryJpeg: string | null = null;
 
 if (kind === 'slide') {
   const work = path.dirname(prepared), batchDir = path.dirname(work), batch = path.basename(batchDir);
@@ -42,6 +43,7 @@ if (kind === 'slide') {
   const same = named.filter((f) => !f.split(path.sep).some((part) => part.startsWith('.')) && sha(f) === want);
   if (same.length !== 1) fail(`expected one library original named ${entry[0]!.originalFilename} identical to the export in ${R.media}; found ${same.length} (of ${named.length} with that name)`);
   if (inside(same[0]!, R.activeEdits)) fail('the original cannot be inside Active Edits');
+  if (/\.nef$/i.test(prepared)) try { libraryJpeg = findReference(same[0]!); } catch { /* only a help for ChatGPT: the edit can go on without it */ }
   args = ['--source', prepared, '--original', same[0]!, '--protect', R.returned];
   target = { kind: 'photo', working: stem, preparedName: path.basename(prepared), assetId: entry[0]!.sourceAssetId, ...(/\.nef$/i.test(prepared) ? { replaces: true } : {}) };
 }
@@ -49,6 +51,7 @@ if (kind === 'slide') {
 try { execFileSync('npx', ['tsx', path.join(import.meta.dirname, 'setup.ts'), name!, ...args], { stdio: 'inherit' }); } catch { fail('setup refused (its reason is above). Nothing was started.'); }
 const stateFile = path.join(TRIALS, name!, 'state.json'), st: State = JSON.parse(readFileSync(stateFile, 'utf-8'));
 st.target = target;
+if (libraryJpeg) st.libraryJpeg = libraryJpeg;
 // The slide's working sidecar is replaced at delivery (decision S2) if unchanged, so it is checked there rather than as a protected file.
 if (target!.kind === 'slide') st.protect = (st.protect ?? []).filter((p) => p.path !== (target as { workXmp: string }).workXmp);
 writeFileSync(stateFile, JSON.stringify(st, null, 1));

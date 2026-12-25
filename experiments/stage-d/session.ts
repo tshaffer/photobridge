@@ -72,6 +72,8 @@ export interface State {
   /** Pilot step 3. prepared: the copy Tedography prepared, which the session copy was made from. target: where delivery goes
    *  (set by start.ts; sessions without it cannot deliver). pending: the files an approval code covers. */
   prepared?: string;
+  /** NEF: the JPEG Tedography had when the session started, which the edit will replace. Shown to ChatGPT, never written. */
+  libraryJpeg?: string;
   target?: { kind: 'slide'; batchDir: string; workXmp: string; workXmpSha: string } | { kind: 'photo'; working: string; preparedName?: string; assetId?: string; /** NEF: Import replaces the photo's display instead of adding a second photo */ replaces?: boolean };
   /** A delivery in progress: what has been written so far. Left in place if delivery fails or the process dies, so a retry is refused. */
   delivering?: { code: string; at: string; placed: Placed[] } | null;

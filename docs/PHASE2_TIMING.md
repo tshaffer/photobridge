@@ -307,3 +307,11 @@ Ted named it directly ("Edit DSC02954"); ChatGPT called start_editing without li
 **Claude Code's independent check, 33/33:** NEFs and previous JPEGs identical to the copies made before the pilot; each display is identical to a delivered JPEG; masters and settings match their records; masters 16-bit and the same size as the JPEG; sRGB, upright, ISO and dates present; still five photos, dates and album kept.
 
 **Against the existing JPEGs:** all five edits are cropped, and all five are darker on average. _DSC1561, chosen as already good, came out noticeably redder. ChatGPT isn't shown the existing JPEG. _DSC4430 has less noise than its JPEG with ordinary noise reduction, so nothing here calls for AI Denoise.
+
+## First NEF in the real library: _DSC4106
+
+25 December 2026. Attached to its existing JPEG, edited from ChatGPT, imported, `check_import` VERIFIED.
+
+- **Export → imported:** 5.7 min. ChatGPT + tools 1.7 min (12 calls, none failed), Ted's reviews and other waits 0.6 min.
+- **Claude Code's independent check:** the library's NEF, the exported copy and the one in My Negatives are identical; the display is identical to the delivered JPEG; master (16-bit) and settings match the record; sRGB, upright, ISO, lens and date present.
+- **Against the existing JPEG:** darker again, faces included, although ChatGPT raised exposure and both faces. All six NEF edits so far are darker than the JPEG they replaced. ChatGPT isn't shown that JPEG.

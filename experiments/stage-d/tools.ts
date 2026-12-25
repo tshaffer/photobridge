@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { Blocked, Busy, MAX_IMAGE, Problem, Refused, Session, type MaskInfo, type Removal } from './session.ts';
 import { SLIDERS } from './sidecar.ts';
 import { MARGIN } from './generative.ts';
+import { against, describeAgainst, referenceImage } from './reference.ts';
 import { record, rows, TRIALS } from './store.ts';
 import { awayOn, describeBatch, importOutcome, importVerified, linkToBatch, loadBatch, nextFor, outcome, saveBatch, stayAwake, unfinishedIn, type Batch, type Entry } from './batch.ts';
 import { describeNotes, notesFor, recentNotes } from './notes.ts';
@@ -61,6 +62,8 @@ async function closeComparison(s: Session): Promise<Content> {
   return c.problem && known ? [{ type: 'text', text: CLOSE_NOW }] : [];
 }
 const CLOSE_NOW = 'TELL TED in your next reply: "You can close the comparison images in Preview now." (Option-Command-W closes all Preview windows at once, including any that are not PhotoBridge\'s.)';
+
+let jpegCache: { file: string; image: Buffer } | null = null;
 
 /** The finished picture gets ONE approval (Ted's wish, 23 Dec 2026): files prepared and checked first, then comparison and code together. */
 const ONE_APPROVAL = 'If this is the FINISHED picture, do not ask Ted to approve it yet: call request_delivery now. It prepares the files, opens this comparison for him and gives the approval code, so that he approves once.';
@@ -137,8 +140,8 @@ Start by looking at the whole picture (preview_whole).`;
       const { item, resume } = resolve(a.name);
       if (cur && resume?.name === cur.s.name) {
         offBatch();
-        if (!cur.s.setAside) return [{ type: 'text', text: `${cur.s.stem} is already the current session (${cur.s.name}); carry on editing it.` }];
-        return [{ type: 'text', text: await cur.exclusive('start_editing', () => cur.resume()) }];
+        if (!cur.s.setAside) return [{ type: 'text', text: `${cur.s.stem} is already the current session (${cur.s.name}); carry on editing it.` }, ...(await showLibraryJpeg(cur))];
+        return [{ type: 'text', text: await cur.exclusive('start_editing', () => cur.resume()) }, ...(await showLibraryJpeg(cur))];
       }
       if (cur?.s.delivering) throw new Problem(`The current session (${cur.s.stem}) has an interrupted delivery, which must be resolved first (Claude Code checks what was written). Nothing was started; tell Ted exactly this.`);
       if (cur?.unfinished) throw new Problem(`The current picture, ${cur.s.stem} (session ${cur.s.name}, ${cur.s.phase === 'raw' ? 'RAW' : 'Photoshop'} phase${cur.s.pending && !cur.s.pending.held ? `, approval code ${cur.s.pending.code} outstanding` : ''}), is not finished. Ask Ted which he wants: finish it first; set it aside to finish later (set_aside_session: the work is kept${cur.s.pending ? ', the approval code is cancelled' : ''}); or cancel it (close_without_delivery, outcome cancelled: nothing is delivered). Then call start_editing again. Nothing was started.`);
@@ -147,7 +150,8 @@ Start by looking at the whole picture (preview_whole).`;
       switching = true;
       try {
         const go = () => open(item, resume, cur);
-        return [{ type: 'text', text: cur ? await cur.exclusive('start_editing', go) : await go() }];
+        const text = cur ? await cur.exclusive('start_editing', go) : await go();
+        return [{ type: 'text', text }, ...(await showLibraryJpeg(S()))];
       } finally { switching = false; }
     });
   const batchLine = () => { const b = loadBatch(); return b && unfinishedIn(b).length ? `\n${describeBatch(b)}\nIf Ted is here for the batch, call batch_next with ted_is_here true; to go on without him, ted_is_here false.` : ''; };
@@ -182,7 +186,7 @@ Start by looking at the whole picture (preview_whole).`;
       if (step === 'color') return [{ type: 'text', text: first
         ? `${head}\nTHE FIRST SLIDE IS A COLOR CHECK, while Ted is still here: set its color, tone and crop, then show him (compare_before_after with open_in_preview true, then waiting_for_ted). When he is happy, call batch_next with current "done", ted_is_here false, and guidance: what he said about the color that also applies to the other slides, in his words. Don't start Photoshop editing.`
         : `${head}${taste}\nWITHOUT TED: set its color, tone and crop only (RAW phase). Ask him nothing and open nothing in Preview. Then call batch_next with current "done", ted_is_here false. If you can't do it, current "problem" and say why in note.` }];
-      if (step === 'finish') return [{ type: 'text', text: `${head}${taste}\nWITHOUT TED: edit the whole photo: color and tone if needed, then ${AFTER_DUSTMAGIC.replace('it opens the finished picture in Preview and gives its approval code', 'it prepares the files without asking Ted')}. Ask him nothing. Then call batch_next with current "done", ted_is_here false. If something needs his decision, such as removing an object, leave it and say so in note.` }];
+      if (step === 'finish') return [{ type: 'text', text: `${head}${taste}\nWITHOUT TED: edit the whole photo: color and tone if needed, then ${AFTER_DUSTMAGIC.replace('it opens the finished picture in Preview and gives its approval code', 'it prepares the files without asking Ted')}. Ask him nothing. Then call batch_next with current "done", ted_is_here false. If something needs his decision, such as removing an object, leave it and say so in note.` }, ...(await showLibraryJpeg(s))];
       if (step === 'review' && !s.s.pending) {
         const dm = s.s.phase === 'photoshop' && rows('dustmagic.jsonl').some((r) => r.session === s.s.name && r.event === 'returned' && r.saved);
         const rest = `When he has finished in DustMagic, call dustmagic_finish, then ${AFTER_DUSTMAGIC}. ${lastSteps(e)} ${PUT_OFF}`;
@@ -290,7 +294,22 @@ Start by looking at the whole picture (preview_whole).`;
     const file = s.nextPreview(tag);
     await s.exportFrom(docId, [{ path: file, format: 'jpg', long, quality: 10 }]);
     const { W, H } = await s.dims(docId);
-    return img(s, file, `${caption} Whole image, ${W} × ${H} px at full size`, renderMs);
+    return [...(await img(s, file, `${caption} Whole image, ${W} × ${H} px at full size`, renderMs)), ...(await measured(s, file))];
+  };
+  /** NEF: the library JPEG, reduced, or null if the session has none or it can't be read. */
+  const libraryJpeg = async (s: Session): Promise<Buffer | null> => {
+    const f = s.s.libraryJpeg; if (!f) return null;
+    if (jpegCache?.file !== f) try { jpegCache = { file: f, image: await referenceImage(f) }; } catch { return null; }
+    return jpegCache!.image;
+  };
+  /** One line on how the picture in file compares with the library JPEG. Only advice: a failure never stops an edit. */
+  const measured = async (s: Session, file: string): Promise<Content> => {
+    const ref = await libraryJpeg(s); if (!ref) return [];
+    try { return [{ type: 'text', text: describeAgainst(await against(ref, await referenceImage(file))) }]; } catch { return []; }
+  };
+  const showLibraryJpeg = async (s: Session): Promise<Content> => {
+    const ref = await libraryJpeg(s); if (!ref) return [];
+    return [{ type: 'text', text: 'THE JPEG TED HAS NOW: Tedography shows this version, and the finished edit will replace it. Ted may have corrected its brightness, color and crop years ago. Your edit starts from the unedited NEF, so match what is good in this JPEG (above all the brightness of faces and main subjects) and then improve on it. Depart from its brightness, color or crop only for a reason, and tell Ted the reason. Each whole preview says how the edit measures against it.' }, { type: 'image', data: ref.toString('base64'), mimeType: 'image/jpeg' }];
   };
   const notesText = (n: string[]) => (n.length ? `\n${n.join('\n')}` : '');
 
@@ -612,15 +631,15 @@ A failed or unsatisfactory result needs a new proposal and a new approval. After
   // ---- Delivery to Tedography (pilot) ----
   tool('request_delivery', 'Call this yourself as soon as you consider the picture FINISHED, instead of first asking Ted whether he likes it: he approves the finished picture and its delivery together, once. Saves the PSD, exports the final JPEG, runs every check, compares the JPEG with the flattened document, issues an APPROVAL CODE covering exactly these files, and opens the final before and after in Preview for Ted (no compare_before_after needed). Delivers nothing. Then show Ted the result and the code in one message. If he asks for changes instead, make them (that cancels the code) and call this again.', {}, edits,
     async (_a, s) => {
-      const report = await s.requestDelivery(); let shown: Content;
+      const report = await s.requestDelivery(); let shown: Content; const vsJpeg = await measured(s, s.s.pending!.jpg);
       if (away(s)) { // batch: Ted sees it later; nobody gets the code until then
         s.s.pending!.held = true; s.save();
         try { shown = await compare(s, { before: 'start', long_edge: 1200, open_in_preview: false }); } catch (e) { shown = [{ type: 'text', text: `The comparison could not be made (${(e as Error).message}); it is made again when Ted reviews the picture.` }]; }
-        return [...shown, { type: 'text', text: `${report.slice(0, report.indexOf('\nJPEG against'))}\nPrepared and checked. Ted approves it when he is back. Look at the comparison once more: if something should be better, correct it and call request_delivery again; otherwise call batch_next with current "done".` }];
+        return [...shown, ...vsJpeg, { type: 'text', text: `${report.slice(0, report.indexOf('\nJPEG against'))}\nPrepared and checked. Ted approves it when he is back. Look at the comparison once more: if something should be better, correct it and call request_delivery again; otherwise call batch_next with current "done".` }];
       }
       try { shown = await compare(s, { before: 'start', long_edge: 1200, open_in_preview: true }); }
       catch (e) { shown = [{ type: 'text', text: `The comparison could not be made (${(e as Error).message}). The approval code below is valid, but Ted must see the picture before he approves: call compare_before_after with open_in_preview true.` }]; }
-      return [...shown, { type: 'text', text: report }];
+      return [...shown, ...vsJpeg, { type: 'text', text: report }];
     });
   tool('deliver', 'Place the approved files in Tedography\'s folders (never overwriting anything). Call this ONLY after Ted has approved in this chat by repeating the approval code himself; pass that code. Never call it on your own initiative or with a code Ted did not give. Refused if the code is wrong or anything changed since it was issued.',
     { approval_code: z.string().min(4).max(8).describe('The code exactly as Ted repeated it') }, edits, async (a, s) => {

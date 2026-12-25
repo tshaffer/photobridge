@@ -40,6 +40,7 @@ HEIC photos and Nikon RAW files (NEF) work. JPEGs aren't supported.
 If the library has only the JPEG, attach its NEF first: in Tedography's **Import** dialog, click **Attach Nikon RAW Files…**, enter the folder, check the pairs and attach them. You do this once per photo. Then edit the photo as above. What differs from HEIC:
 
 - ChatGPT edits the NEF, not the JPEG. The finished edit replaces what Tedography shows, and there is no second photo.
+- ChatGPT sees the JPEG you have now when it starts. PhotoBridge tells it when an edit is clearly darker, and it should then brighten the edit or tell you why not.
 - The photo keeps its date, albums, people and caption.
 - To go back, select the photo and choose **Display History…**, then **Restore…**. Nothing is deleted.
 - To carry on by hand, choose **Continue Photoshop Edit**.

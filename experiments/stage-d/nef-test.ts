@@ -18,6 +18,7 @@ const names = process.argv.slice(2).length ? process.argv.slice(2) : ['L1', 'L4'
 const jpgFile = path.join(BASE, 'fake.jpg'); await sharp({ create: { width: 200, height: 100, channels: 3, background: '#888' } }).jpeg().toFile(jpgFile);
 for (const n of names) { put(J(`Media/Trip/${n}.NEF`), path.join(SRC, `${n}.NEF`)); put(J(`Media/Trash/Trip/${n}.NEF`), path.join(SRC, `${n}.NEF`)); put(J(`Edit/Active Edits/${W(n)}.NEF`), J(`Media/Trip/${n}.NEF`)); }
 put(J(`Edit/Active Edits/${W('FAKE')}.NEF`), jpgFile); put(J('Media/Trip/FAKE.NEF'), jpgFile);
+for (const n of names) if (existsSync(path.join(SRC, n.replace('L', 'J') + '.jpg'))) put(J(`Media/Trip/${n}.jpg`), path.join(SRC, n.replace('L', 'J') + '.jpg')); // the JPEG the library already had
 mkdirSync(J('Edit/Exported TIFFs'), { recursive: true });
 writeFileSync(J('Edit/manifest.json'), JSON.stringify({ exportedAt: 'x', entries: [...names, 'FAKE'].map((n) => ({ sourceAssetId: `asset-${n}`, originalFilename: `${n}.NEF`, originalBasename: n, note: '', exportedFilename: `${W(n)}.NEF` })) }));
 const originals = Object.fromEntries(names.map((n) => [n, sha(J(`Media/Trip/${n}.NEF`))]));
@@ -30,6 +31,13 @@ const small = (b: Buffer | string, w = 60, h = 60) => sharp(b).removeAlpha().toC
 const diff = async (a: Buffer | string, b: Buffer | string) => { const z = (x: Buffer) => { const v = [...x], m = v.reduce((p, q) => p + q, 0) / v.length, s = Math.sqrt(v.reduce((p, q) => p + (q - m) ** 2, 0) / v.length) || 1; return v.map((q) => (q - m) / s); }; const [p, q] = [z(await small(a)), z(await small(b))]; return Math.sqrt(p.reduce((s, v, i) => s + (v - q[i]!) ** 2, 0) / p.length); };
 const mean = async (b: Buffer) => (await sharp(b).stats()).channels.slice(0, 3).map((x) => x.mean) as [number, number, number];
 
+// Finding the library's JPEG: the same name, another name with the same number and time, and none.
+{ const { findReference } = await import('./reference.ts'), d = J('ref'), nef = path.join(d, '_DSC1302.NEF'), jpg = path.join(SRC, 'J1.jpg'), as = (n: string, f = jpg) => put(path.join(d, n), f);
+  put(nef, path.join(SRC, 'L1.NEF')); check('no JPEG beside the NEF: none', findReference(nef) === null);
+  as('_DSC1302_NX.jpg'); as('_DSC11302.jpg'); check('another name with the same number and time: found', findReference(nef) === path.join(d, '_DSC1302_NX.jpg'));
+  as('_DSC1302 other day.jpg', path.join(SRC, 'J2.jpg')); check('the same number from another day is not taken', findReference(nef) === path.join(d, '_DSC1302_NX.jpg'));
+  as('_DSC1302.jpg'); check('the same name comes first', findReference(nef) === path.join(d, '_DSC1302.jpg')); }
+
 let r = await call('list_waiting');
 check('list_waiting: the NEFs can be started', names.every((n) => new RegExp(`${n} \\(photo`).test(r.t)), r.t);
 r = await call('start_editing', { name: 'FAKE' }); check('a JPEG named .NEF is refused, by its content', r.err && /is a JPEG with a \.NEF name/.test(r.t), r.t);
@@ -37,6 +45,7 @@ for (const n of names) {
   console.log(`--- ${n}`);
   const src = J(`Media/Trip/${n}.NEF`), shape = await nefShape(src), tags = nikonTags(src);
   r = await call('start_editing', { name: n }); check('starts', !r.err, r.t); if (r.err) continue;
+  const jpeg = existsSync(J(`Media/Trip/${n}.jpg`)); check(jpeg ? 'the library JPEG is shown at the start' : 'no library JPEG: none shown', jpeg ? !!r.img && /THE JPEG TED HAS NOW/.test(r.t) : !r.img && !/JPEG TED HAS/.test(r.t), r.t.slice(-200));
   // 1. Upright, against the camera's own JPEG inside the file, turned as the file says.
   const deg = shape.hiddenTurns * 90 || ({ 1: 0, 3: 180, 6: 90, 8: 270 } as Record<number, number>)[shape.orientation0]!;
   const inside = execFileSync('/usr/local/bin/exiftool', ['-b', '-JpgFromRaw', src], { encoding: 'buffer', maxBuffer: 1 << 26 });
@@ -69,10 +78,15 @@ for (const n of names) {
     const q = await mid(r.img, 0), a = await diff(q, await wide(4)), b = await diff(q, await wide(-4)); check('straighten +4 turns clockwise', a < b * 0.8, `${a.toFixed(2)} against ${b.toFixed(2)}`); } else check('straighten', false, r.t);
   await call('undo');
   // 4. Photoshop, delivery, metadata.
+  if (jpeg) {
+    r = await call('raw_set_settings', { exposure: -1 }); check('a darker edit is flagged', /CLEARLY DARKER/.test(r.t), r.t.match(/[^|]*library JPEG[^|]*/)?.[0] ?? r.t);
+    r = await call('raw_set_settings', { exposure: 1.2 }); check('a brighter edit is measured, not flagged', /Against the library JPEG, over/.test(r.t) && !/DARKER/.test(r.t), r.t.match(/[^|]*library JPEG[^|]*/)?.[0] ?? r.t);
+    await call('undo'); await call('undo');
+  } else { r = await call('preview_whole'); check('nothing measured without a JPEG', !/library JPEG/.test(r.t), r.t); }
   await call('raw_set_settings', { temperature: 5400, highlights: -20, shadows: 15 });
   r = await call('start_photoshop_editing'); check('into Photoshop', !r.err, r.err ? r.t : '');
   r = await call('local_adjustment', { name: 'lift', brightness: 6 }); check('a Photoshop adjustment', !r.err, r.err ? r.t : '');
-  r = await call('request_delivery'); const code = r.t.match(/APPROVAL CODE: (\w+)/)?.[1]; check('request_delivery: checks pass', !r.err && !!code, r.t);
+  r = await call('request_delivery'); const code = r.t.match(/APPROVAL CODE: (\w+)/)?.[1]; check('request_delivery: checks pass', !r.err && !!code, r.t); if (jpeg) check('request_delivery says how it compares with the library JPEG', /library JPEG/.test(r.t), r.t.match(/[^|]*library JPEG[^|]*/)?.[0] ?? '');
   if (!code) continue;
   r = await call('deliver', { approval_code: code }); check('delivered; says Import replaces the display', !r.err && /replaces the photo's display/.test(r.t), r.t);
   const active = JSON.parse(readFileSync(path.join(T, 'active.json'), 'utf-8')).session, st = JSON.parse(readFileSync(path.join(T, active, 'state.json'), 'utf-8'));
