@@ -51,7 +51,7 @@ ChatGPT does most of the work while you're away, and you review the pictures tog
 
 **Start it**
 1. Prepare the pictures in Tedography:
-   - **Slides:** select them, right-click one and choose **Prepare … Slides for PhotoBridge…**. When it's done, click **Copy**.
+   - **Slides:** select them all and click **Prepare … Slides for PhotoBridge**. When it's done, click **Copy for ChatGPT**.
    - **Photos:** add them to the Edit Queue and click **Export**.
 2. Open PhotoBridge and paste the request into ChatGPT: "Edit these slides as a batch: T001/DSC02595, T001/DSC02596". For photos, name them the same way, or say "Edit everything that's waiting as a batch".
 3. **Slides: stay for the first one.** ChatGPT shows you its color and crop. Say what you'd change, such as "keep the violet cast". It uses that for the others too.
