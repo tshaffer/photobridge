@@ -20,9 +20,9 @@ export const SLIDERS: Record<string, Slider> = {
   whites: { key: 'Whites2012', min: -100, max: 100, dp: 0, signed: true, what: '' },
   blacks: { key: 'Blacks2012', min: -100, max: 100, dp: 0, signed: true, what: '' },
   temperature: { key: 'Temperature', min: 2000, max: 50000, dp: 0, signed: false, what: 'kelvin; RAW files only (slides and NEF photos)' },
-  // Camera Raw has no kelvin white balance for HEIC and JPEG: relative warmth and tint instead (-100 to +100).
-  warmth: { key: 'IncrementalTemperature', min: -100, max: 100, dp: 0, signed: true, what: 'relative white balance; HEIC photos only, instead of temperature' },
-  tint: { key: 'Tint', min: -150, max: 150, dp: 0, signed: true, what: '(HEIC photos: -100 to +100)' },
+  // Camera Raw has no kelvin white balance for HEIC, JPEG and TIFF: relative warmth and tint instead (-100 to +100).
+  warmth: { key: 'IncrementalTemperature', min: -100, max: 100, dp: 0, signed: true, what: 'relative white balance; HEIC, JPEG and TIFF photos, instead of temperature' },
+  tint: { key: 'Tint', min: -150, max: 150, dp: 0, signed: true, what: '(HEIC, JPEG and TIFF photos: -100 to +100)' },
   texture: { key: 'Texture', min: -100, max: 100, dp: 0, signed: true, what: '' },
   clarity: { key: 'Clarity2012', min: -100, max: 100, dp: 0, signed: true, what: '' },
   dehaze: { key: 'Dehaze', min: -100, max: 100, dp: 0, signed: true, what: '' },

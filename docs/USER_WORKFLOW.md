@@ -30,14 +30,29 @@ The first time you open the app, or after it has been updated, macOS may ask whe
 2. In the **Edit Queue**, click **Export**.
 3. In ChatGPT, say "Edit IMG_1234".
 4. Review the finished picture in Preview (see below). ChatGPT gives you a code with it. Reply "approve" and the code to accept and deliver it, or ask for changes.
-5. In the **Edit Queue**, click **Import Edited Files**. A HEIC edit becomes a new photo beside the original. A Nikon edit replaces the photo's display (see below).
+5. In the **Edit Queue**, click **Import Edited Files**. The edit of a HEIC, JPEG or TIFF becomes a new photo beside the original. A Nikon edit replaces the photo's display (see below).
 6. Tell ChatGPT "Imported". PhotoBridge checks everything, and ChatGPT tells you the result.
 
-HEIC photos and Nikon RAW files (NEF) work. JPEGs aren't supported.
+HEIC, JPEG, TIFF and Nikon RAW (NEF) photos work.
+
+### Photos you have already worked on in Lightroom
+
+Lightroom saves its settings inside the exported copy of a HEIC, JPEG or TIFF photo. PhotoBridge recognizes such a copy by its picture and starts from the untouched original in the library. **Your Lightroom adjustments are not included**, and ChatGPT is told so. Your copy in Active Edits stays as it is.
+
+Exporting again doesn't replace a copy that is already in Active Edits. If PhotoBridge ever says no original has the same picture, move that copy out of Active Edits first, then export again.
+
+### JPEG and TIFF photos
+
+They are edited like HEIC photos, and the original is never changed. Good to know:
+
+- **If a JPEG has a Nikon RAW file, attach it** (see below). ChatGPT then edits the RAW file, which can bring back much more detail in bright and dark areas.
+- A JPEG that is already too bright or too dark in places can be improved less than a HEIC or RAW photo.
+- The finished picture is always a JPEG, also for a TIFF. The full-quality Photoshop file is kept in PhotoBridge Masters.
+- CMYK pictures (for printing), TIFFs with several pages and pictures with transparent parts aren't supported. PhotoBridge says so.
 
 ### Nikon RAW photos
 
-If the library has only the JPEG, attach its NEF first: in Tedography's **Import** dialog, click **Attach Nikon RAW Files…**, enter the folder, check the pairs and attach them. You do this once per photo. Then edit the photo as above. What differs from HEIC:
+If the library has only the JPEG, attach its NEF first: in Tedography's **Import** dialog, click **Attach Nikon RAW Files…**, enter the folder, check the pairs and attach them. You do this once per photo. Then edit the photo as above. What differs from other photos:
 
 - ChatGPT edits the NEF, not the JPEG. The finished edit replaces what Tedography shows, and there is no second photo.
 - ChatGPT sees the JPEG you have now when it starts. PhotoBridge tells it when an edit is clearly darker, and it should then brighten the edit or tell you why not.

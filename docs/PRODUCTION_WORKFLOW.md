@@ -73,7 +73,7 @@ Quit the PhotoBridge app. The service and tunnel stop, and every sign-in ends wi
 | **E** | **Self-checking delivery** | The checks Claude Code made by hand in Phase 1 become part of `deliver` and `check_import`: fingerprints, sizes, sRGB, orientation, metadata and the original's identity. They were mostly already in `deliver`. | Small | Claude Code keeps independent checks in Phase 2 until both agree on a run of deliveries (ChatGPT's workflow change 6). |
 | **F** | **Complete timing** | PhotoBridge logs session start, delivery and import check, so the whole sitting is measured, not only ChatGPT's part. | Small | Logs only. |
 
-**Not part of this proposal; already on the list:** revising a delivered slide (ChatGPT rates it the most important functional limit); JPEG sources; checking Tedography's `Slides/Library` copy of a slide as well as the Scans master.
+**Not part of this proposal; already on the list:** revising a delivered slide (ChatGPT rates it the most important functional limit); JPEG sources (built 26 December 2026, see STATUS.md); checking Tedography's `Slides/Library` copy of a slide as well as the Scans master.
 
 ## 5. Proposed order
 
@@ -127,4 +127,4 @@ IMG_7171 is left out: its start was delayed by the manifest bug. Not logged: the
 - unfinished sessions can be resumed or cancelled safely;
 - automated checks agree with Claude Code's independent checks throughout Phase 2.
 
-JPEG sources and revising delivered slides remain separate milestones.
+JPEG sources and revising delivered slides remain separate milestones. (JPEG and TIFF sources were built on 26 December 2026.)

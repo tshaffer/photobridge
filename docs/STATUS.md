@@ -1124,7 +1124,7 @@ Found by the tests above. A document opened while Photoshop is hidden **and has 
 
 **Tests after both changes (one approval, first picture), from an empty hidden Photoshop:** delivery-ps-test slide and photo, sitting-test with Photoshop 82/82, object-test (stand-in, nothing uploaded), delivery-test 36/36, failure-test 22/22, selfcheck-test 23/23.
 
-## JPEG sources: a way that works (tested 24 December 2026, not built)
+## JPEG sources: a way that works (tested 24 December 2026, built on 26 December: see the end)
 Ted decided not to build this yet. Tested on disposable copies of **one** photo (iPhone 6, 3264 × 2448, orientation 6), with exposure +1.00, warmth +30 and a crop, opened with `CameraRAWOpenOptions`:
 
 | Source given to Camera Raw | Settings applied? |
@@ -1208,3 +1208,32 @@ All six NEF edits so far were darker than the JPEG they replaced, because ChatGP
 - The tools and their inputs are unchanged (43), so no new plugin is needed. A service restart is.
 
 **Tests:** nef-test L1 and L4 32/32 each (with a JPEG) and L6 (without one); a NEF batch 4/4; batch-test 55/55; delivery-ps-test slide 20/20 and photo 20/20; sitting-test 55/55. **Not yet used from ChatGPT.**
+
+## JPEG and TIFF sources (26 December 2026, Ted's request)
+Built from the method tested on 24 December. **`flat.ts`** makes a HEIC copy of the JPEG or TIFF when the session starts, because Camera Raw applies PhotoBridge's settings file to HEIC but ignores it for JPEG, TIFF, PNG and JPEG XL (all tried; `probe-formats.ts` compares HEIC copies). Everything after that is the HEIC route.
+
+- **The copy:** macOS's `sips` at quality 100. 8-bit pictures become 8-bit HEIC; 16-bit TIFFs become 10-bit HEIC, with full color detail (4:4:4) and the original's own color profile. HEIC made with `heif-enc` at 12 bits did not open.
+- **Checked before editing starts:** size, turn and colors against the original, read by macOS and again by other software. On 92 varied JPEGs and the 39 TIFFs in Ted's library, the copies differ by 1.5 of 255 on average at most, usually about 0.5. The second reader can't read some large Lightroom TIFFs; the session then says "checked by macOS only".
+- **The original stays the reference.** The session also keeps an exact, read-only copy (`original/`). Metadata comes from it, and the fingerprints in the approval, the delivery record and the self-check are the original's.
+- **Metadata fields the original lacks are removed from the finished JPEG:** Photoshop filled in fractions of a second from Lightroom's notes inside a TIFF, which the metadata check refused.
+- **Refused, with the reason:** CMYK, multi-page TIFFs, more than 16 bits, transparent parts, and files whose content is not what the name says.
+- **Import** adds a second photo beside the original, as for HEIC. A JPEG with an attached NEF is still edited from the NEF. Copies in Trash are ignored when looking for the original, as for NEF.
+- **Tools:** the same 43, with the same inputs. Some descriptions now mention JPEG and TIFF. `start_editing` also tells ChatGPT that the picture is a JPEG or TIFF and what that means, so it works before the plugin is refreshed. **A running service must be restarted.**
+
+**Tests, on disposable copies:** `flat-test.ts` (a turned JPEG and a 16-bit ProPhoto TIFF through to a verified import; Adobe RGB, black-and-white and mirrored JPEGs up to the approval code; four kinds of refusal; a changed original).
+
+**First real JPEG:** DCP_0675.jpg, 26 December 2026, edited by ChatGPT, delivered, and imported by Tedography; the import was verified. The original has no date inside it, so Tedography dated the edit by Photoshop's creation date; Tedography now keeps the original's date in that case. A real TIFF has not been through ChatGPT yet.
+
+## Exported copies that Lightroom has written into (26 December 2026)
+**Problem:** `start_editing` refused DCP_0675.jpg with "no identical original in the library", also after another export. The same went for img074.jpeg, IMG_8886.heic and IMG_4612.HEIC.
+
+**Cause:** Lightroom Classic had saved its settings inside the working copies in Active Edits (the first three on 8 August, IMG_4612 on 29 November). The picture data and the decoded pixels were identical to the originals; only metadata differed. Tedography's Export copies files unchanged and, by design, never replaces a working copy that is already there, so exporting again changed nothing. PhotoBridge had the right originals in view but accepted only an identical file. Its advice to export again was wrong.
+
+**Fix (`original.ts`, used by `sitting.ts`, `start.ts` and `setup.ts`):**
+- An identical file is still looked for first. Only if there is none, a library file with the original's name that holds **the same picture** counts (SHA-256 of the stored picture data, from exiftool). There must be exactly one. Files in Trash don't count here. NEF still needs an identical file.
+- The Lightroom copy only identifies the original. **The session is made from the untouched original**, and every fingerprint, check and delivery record uses the original's. The copy's own fingerprint is kept as `preparedSha`.
+- `list_waiting` and `start_editing` say that Lightroom adjustments are not included.
+- A photo already delivered stays "already delivered" even if Lightroom writes into its copy afterwards. Before, it would have been listed as having no original.
+- The refusal now says to move the copy out of Active Edits before exporting again.
+
+**Tests:** `rewritten-test.ts` 50/50 (JPEG, HEIC, TIFF; another picture, a re-saved picture, a damaged byte, two originals, an original only in Trash; originals and copies unchanged). `flat-test.ts` 107/107, now with a Lightroom-altered JPEG through Photoshop to a verified import. The four real photos started in a disposable session folder; DCP_0675 also through `start_editing` and Photoshop, then closed without delivery. No Tedography change was needed. **A running service must be restarted**; no tool inputs changed.

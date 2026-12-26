@@ -5,7 +5,9 @@ import { execFile, execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { names, roots, tedRoot } from './delivery.ts';
-import { nefProblem, trashedNef } from './nef.ts';
+import { flatProblem, isFlat } from './flat.ts';
+import { nefProblem, trashedCopy } from './nef.ts';
+import { originalsOf } from './original.ts';
 import { Problem, sha, type State } from './session.ts';
 import { record, rows, TRIALS } from './store.ts';
 
@@ -35,6 +37,7 @@ export interface Waiting {
   kind: 'photo' | 'slide'; name: string; file: string; preparedAt: string; note: string;
   /** e.g. the batch for a slide, the exported name for a photo */ where: string;
   supported: boolean; why?: string; sessions: Known[];
+  /** Lightroom has written into the exported copy: the session starts from the untouched original (original.ts) */ rewritten?: boolean;
   /** photos: the library original's file name, as the Edit Queue recorded it */ original?: string;
   /** Other files beside it named after it, such as Ted's own work in progress (IMG_4118-Edit-1.psd, IMG_4612.acr) */ beside: string[];
 }
@@ -52,7 +55,7 @@ interface Entry { sourceAssetId: string; originalFilename: string; originalBasen
  *  the PhotoBridge sessions made from that same file (same path and content). */
 export function waitingItems(known = knownSessions()): Waiting[] {
   const R = roots(), out: Waiting[] = [];
-  const same = (file: string) => { let h: string | null = null; return known.filter((k) => k.s.prepared === file && (h ??= sha(file)) === k.s.startArwSha); };
+  const same = (file: string) => { let h: string | null = null; return known.filter((k) => k.s.prepared === file && (h ??= sha(file)) === (k.s.preparedSha ?? k.s.sourceSha ?? k.s.startArwSha)); };
   if (existsSync(R.manifest) && existsSync(R.activeEdits)) {
     const entries = ((JSON.parse(readFileSync(R.manifest, 'utf-8')).entries ?? []) as Entry[]);
     const files = new Map(readdirSync(R.activeEdits).filter((n) => !hidden(n)).map((n) => [n.toLowerCase(), n]));
@@ -60,24 +63,27 @@ export function waitingItems(known = knownSessions()): Waiting[] {
     for (const e of entries) { const n = (e.exportedFilename ?? e.originalFilename).toLowerCase(); if (files.has(n)) byName.set(n, [...(byName.get(n) ?? []), e]); }
     for (const [n, es] of byName) {
       const file = path.join(R.activeEdits, files.get(n)!), e = es.at(-1)!, ext = path.extname(file).toLowerCase();
-      const bad = ext === '.nef' ? nefProblem(file) : null, supported = ['.heic', '.heif', '.nef'].includes(ext) && es.length === 1 && !bad;
+      const flat = isFlat(file), bad = ext === '.nef' ? nefProblem(file) : flat ? flatProblem(file) : null, supported = (flat || ['.heic', '.heif', '.nef'].includes(ext)) && es.length === 1 && !bad;
       out.push({ kind: 'photo', name: e.originalBasename ?? path.basename(e.originalFilename, path.extname(e.originalFilename)), file, preparedAt: e.exportedAt ?? birth(file), note: e.note ?? '',
         original: e.originalFilename, where: path.basename(file), beside: namedAfter(R.activeEdits, e.originalBasename ?? path.basename(file, ext), path.basename(file)), supported, why: supported ? undefined : es.length > 1 ? `the Edit Queue lists it ${es.length} times` : bad ? bad.replace(/\.$/, '') : `${ext.slice(1).toUpperCase()} files are not supported yet`, sessions: supported ? same(file) : [] });
     }
   }
   // start.ts's own rule, checked in advance so that list_waiting doesn't offer a photo that can't start: exactly one file in Media
-  // with the original's name and the export's exact content. One search for all of them; only same-sized files are hashed.
+  // with the original's name and the export's exact content or, if Lightroom has written into the export, its picture (original.ts).
   const toCheck = out.filter((w) => w.kind === 'photo' && w.supported && w.original && !w.sessions.some((k) => k.state !== 'closed'));
   if (toCheck.length) {
     const found = existsSync(R.media) ? execFileSync('/usr/bin/find', [R.media, '-type', 'f', '(', ...toCheck.flatMap((w, i) => [...(i ? ['-o'] : []), '-iname', w.original!]), ')'], { encoding: 'utf-8', maxBuffer: 1 << 26 })
-      .split('\n').filter((f) => f && !f.slice(R.media.length).split('/').some((x) => x.startsWith('.')) && !trashedNef(f, R.media)) : [];
+      .split('\n').filter((f) => f && !f.slice(R.media.length).split('/').some((x) => x.startsWith('.')) && !trashedCopy(f, R.media)) : [];
     for (const w of toCheck) {
-      const named = found.filter((f) => path.basename(f).toLowerCase() === w.original!.toLowerCase()), size = statSync(w.file).size;
-      let h: string | null = null; const same = named.filter((f) => statSync(f).size === size && sha(f) === (h ??= sha(w.file)));
-      if (same.length === 1) continue;
+      const named = found.filter((f) => path.basename(f).toLowerCase() === w.original!.toLowerCase()), { files: same, rewritten } = originalsOf(w.file, named, R.media);
+      if (same.length === 1) {
+        // Lightroom may have written into the copy after a session was made from it, even a delivered one: that session still counts.
+        if (rewritten) { w.rewritten = true; const h = sha(same[0]!); w.sessions = known.filter((k) => k.s.prepared === w.file && (k.s.sourceSha ?? k.s.startArwSha) === h); }
+        continue;
+      }
       w.supported = false;
-      w.why = same.length ? `${same.length} identical copies of the original in the library (${same.map((f) => path.relative(R.media, f)).sort().join('; ')}); PhotoBridge needs exactly one, so Ted would remove or move the extra copy in Tedography first`
-        : `no identical original in the library (${named.length ? `${named.length} file${named.length > 1 ? 's' : ''} named ${w.original}, none identical` : `no file named ${w.original}`}): it may have been changed or moved since it was exported; exporting it again from the Edit Queue would fix this`;
+      w.why = same.length ? `${same.length} ${rewritten ? 'files with the same picture and name' : 'identical copies of the original'} in the library (${same.map((f) => path.relative(R.media, f)).sort().join('; ')}); PhotoBridge needs exactly one, so Ted would remove or move the extra copy in Tedography first`
+        : `no original with the same picture in the library (${named.length ? `${named.length} file${named.length > 1 ? 's' : ''} named ${w.original}, none with this picture` : `no file named ${w.original}`}): it may have been changed or moved since it was exported; Export never replaces a working copy that is already there, so Ted would first move ${path.basename(w.file)} out of Active Edits, then export it again from the Edit Queue`;
     }
   }
   if (existsSync(R.handEdits)) for (const batch of readdirSync(R.handEdits).filter((n) => !hidden(n))) {
@@ -102,7 +108,7 @@ export function describeWaiting(current: { name: string; stem: string; state: Se
   const known = knownSessions(), items = waitingItems(known), lines: string[] = [];
   const ready = items.filter((w) => w.supported && !delivered(w));
   const line = (w: Waiting) => { const o = open(w), c = w.sessions.filter((k) => k.state === 'closed').length;
-    return `- ${w.name} (${w.kind}, ${w.where}), ${w.kind === 'photo' ? 'exported' : 'prepared'} ${local(w.preparedAt)}${w.note ? `. Ted's note: "${w.note}"` : ''}${w.beside.length ? `. Beside it in Active Edits: ${w.beside.join(', ')} (perhaps Ted's own work in progress: ask him before starting)` : ''}. ${o ? `Session ${o.name}: ${o.state}${o.s.setAside?.reason ? ` ("${o.s.setAside.reason}")` : ''}, ${o.s.phase === 'raw' ? 'RAW' : 'Photoshop'} phase.` : 'Not started.'}${c ? ` (${c} earlier session${c > 1 ? 's' : ''} closed without delivery.)` : ''}`; };
+    return `- ${w.name} (${w.kind}, ${w.where}), ${w.kind === 'photo' ? 'exported' : 'prepared'} ${local(w.preparedAt)}${w.note ? `. Ted's note: "${w.note}"` : ''}${w.rewritten ? '. Lightroom has written its settings into the exported copy; PhotoBridge starts from the untouched original, without them' : ''}${w.beside.length ? `. Beside it in Active Edits: ${w.beside.join(', ')} (perhaps Ted's own work in progress: ask him before starting)` : ''}. ${o ? `Session ${o.name}: ${o.state}${o.s.setAside?.reason ? ` ("${o.s.setAside.reason}")` : ''}, ${o.s.phase === 'raw' ? 'RAW' : 'Photoshop'} phase.` : 'Not started.'}${c ? ` (${c} earlier session${c > 1 ? 's' : ''} closed without delivery.)` : ''}`; };
   lines.push(ready.length ? `Waiting in Tedography, newest first:\n${ready.map(line).join('\n')}` : 'Nothing is waiting: no Edit Queue export or prepared slide without a PhotoBridge delivery.');
   // Sessions whose prepared file has gone (Tedography tidied it away) but which are not finished.
   const shown = new Set(ready.flatMap((w) => w.sessions.map((k) => k.name)));
@@ -118,7 +124,7 @@ export function describeWaiting(current: { name: string; stem: string; state: Se
 
 /** start_editing's choice: the one waiting item (or unfinished session) the name means. Refuses, listing them, if several match. */
 export function resolve(name: string): { item: Waiting | null; resume: Known | null } {
-  const want = name.trim().toLowerCase().replace(/\.(heic|heif|arw|nef|jpe?g)$/, '');
+  const want = name.trim().toLowerCase().replace(/\.(heic|heif|arw|nef|jpe?g|tiff?)$/, '');
   const known = knownSessions(), items = waitingItems(known);
   const matches = items.filter((w) => [w.name, path.basename(w.file, path.extname(w.file)), `${path.basename(path.dirname(path.dirname(w.file)))}/${w.name}`].some((n) => n.toLowerCase() === want));
   const sessions = known.filter((k) => (k.state === 'unfinished' || k.state === 'set aside' || k.state === 'interrupted delivery') && !matches.some((m) => m.sessions.includes(k)) && [k.name, k.s.stem, k.s.stem.replace(/__tdg[0-9a-f]+$/, '')].some((n) => n.toLowerCase() === want));

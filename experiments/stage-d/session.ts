@@ -60,7 +60,7 @@ export interface MaskInfo { name: string; coverage: number; area?: number; notes
 export interface EdgeRefine { radius: number; smart: boolean; smooth: number; contrast: number; shift: number }
 export interface Revision { n: number; label: string; xml: string; at: string }
 export interface State {
-  /** arw: the session's copy of the source file (an ARW for slides; for photos a HEIC or a Nikon NEF). slideScanXml: the starting settings (SlideScan's for slides, none for photos). */
+  /** arw: the session's copy of the source file (an ARW for slides; for photos a HEIC, a Nikon NEF, or the HEIC made from a JPEG or TIFF: flat.ts). slideScanXml: the starting settings (SlideScan's for slides, none for photos). */
   name: string; stem: string; dir: string; arw: string; xmp: string; startArwSha: string; slideScanXml: string;
   /** Absent in slide sessions set up before photo support: slide, ARW, 6000 × 4000, orientation from the sidecar. */
   kind?: 'slide' | 'photo'; raw?: boolean; frame?: { width: number; height: number }; orientation0?: number; source?: string;
@@ -68,10 +68,14 @@ export interface State {
   hiddenTurns?: number; frameUnconfirmed?: boolean;
   /** The original's SHA-256 when the session was set up (absent before 2026-12-20: the copy's, startArwSha, is the same by construction).
    *  protect: other existing files fingerprinted at setup, such as finished edits of the same picture, re-checked by verify. */
-  sourceSha?: string; protect?: Array<{ path: string; sha: string; size: number }>;
+  sourceSha?: string;
+  /** JPEG and TIFF: the exact, read-only copy of the original, for its metadata. arw is then the HEIC made from it. */
+  exact?: string; protect?: Array<{ path: string; sha: string; size: number }>;
   /** Pilot step 3. prepared: the copy Tedography prepared, which the session copy was made from. target: where delivery goes
    *  (set by start.ts; sessions without it cannot deliver). pending: the files an approval code covers. */
   prepared?: string;
+  /** The prepared copy's own SHA-256, when Lightroom had written into it, so that it differs from the original's (original.ts). */
+  preparedSha?: string;
   /** NEF: the JPEG Tedography had when the session started, which the edit will replace. Shown to ChatGPT, never written. */
   libraryJpeg?: string;
   target?: { kind: 'slide'; batchDir: string; workXmp: string; workXmpSha: string } | { kind: 'photo'; working: string; preparedName?: string; assetId?: string; /** NEF: Import replaces the photo's display instead of adding a second photo */ replaces?: boolean };
@@ -219,17 +223,19 @@ export class Session {
     return new Session(path.join(TRIALS, session, 'state.json'));
   }
   save() { writeFileSync(this.file, JSON.stringify(this.s, null, 1)); }
-  /** Open through Camera Raw so the sidecar applies. A RAW file always goes through it; a HEIC or JPEG only when told to (otherwise Photoshop opens it directly, 8-bit, whenever the settings are all defaults). */
+  /** Open through Camera Raw so the sidecar applies. A RAW file always goes through it; a HEIC only when told to (otherwise Photoshop opens it directly, 8-bit, whenever the settings are all defaults). A JPEG or TIFF is opened as its HEIC copy. */
   openJs(file: string) { return this.s.raw === false ? `pbOpen(File(${q(file)}), new CameraRAWOpenOptions())` : `pbOpen(File(${q(file)}))`; }
   get orientation0() { return this.s.orientation0 ?? 1; }
   /** The slider as this file type uses it: photos have relative warmth and tint, RAW files kelvin temperature and tint. */
   slider(name: string) {
     const sl = SLIDERS[name]; if (!sl) throw new Problem(`Unknown setting "${name}".`);
     const photo = this.s.raw === false;
-    if (photo && name === 'temperature') throw new Problem('This photo is a HEIC: Camera Raw has no kelvin temperature for it. Use warmth (-100 to +100) instead. Nothing was changed.');
-    if (!photo && name === 'warmth') throw new Problem('warmth is for HEIC photos; this is a RAW file: use temperature (kelvin). Nothing was changed.');
+    if (photo && name === 'temperature') throw new Problem('This photo is a finished picture (HEIC, JPEG or TIFF), not a RAW file: Camera Raw has no kelvin temperature for it. Use warmth (-100 to +100) instead. Nothing was changed.');
+    if (!photo && name === 'warmth') throw new Problem('warmth is for HEIC, JPEG and TIFF photos; this is a RAW file: use temperature (kelvin). Nothing was changed.');
     return photo && name === 'tint' ? { ...sl, key: 'IncrementalTint', min: -100, max: 100 } : sl;
   }
+  /** The file whose metadata the finished JPEG gets: the session's exact copy of the original. */
+  get metaSource() { return this.s.exact ?? this.s.arw; }
   get xml() { return this.s.revisions[this.s.rev]!.xml; }
   p(...parts: string[]) { return path.join(this.s.dir, ...parts); }
 
@@ -310,7 +316,7 @@ export class Session {
   /** NEF photos: Camera Raw's lens profile on or off. Taken back, with the reason, if Camera Raw has no profile for the lens. */
   async setLensCorrection(on: boolean): Promise<string[]> {
     this.requireRaw();
-    if (this.s.kind !== 'photo' || this.s.raw === false) throw new Problem('Lens correction is for NEF photos only: a slide is a scan, and a HEIC is already corrected by the phone. Nothing was changed.');
+    if (this.s.kind !== 'photo' || this.s.raw === false) throw new Problem('Lens correction is for NEF photos only: a slide is a scan, and a HEIC, JPEG or TIFF is already a finished picture. Nothing was changed.');
     const notes = this.checkSidecar();
     this.addRevision(`lens correction ${on ? 'on' : 'off'}`, setLens(this.xml, on));
     if (!on) return notes;
@@ -960,14 +966,16 @@ export class Session {
    *  Pixels are already turned upright, so the JPEG's orientation is set to normal. The source copy is only read. */
   async copyMetadata(jpg: string) {
     const nk = this.nikon, extra = nk ? [...(nk.iso ? [`-EXIF:ISO=${nk.iso}`] : []), ...(nk.lens ? [`-EXIF:LensModel=${nk.lens}`] : [])] : [];
-    const r = await run('/usr/local/bin/exiftool', ['-n', '-overwrite_original', '-TagsFromFile', this.s.arw, ...META.map((t) => `-${t}`), '-GPS:all', '-Orientation=1', ...extra, jpg] /* -n: exact values, not rounded for display */);
+    // Photoshop fills in fields a JPEG or TIFF lacks from Lightroom's own notes inside it (such as fractions of a second): only the original's own count.
+    const clear = this.s.exact ? [...META.map((t) => `-${t}=`), '-GPS:all='] : [];
+    const r = await run('/usr/local/bin/exiftool', ['-n', '-overwrite_original', ...clear, '-TagsFromFile', this.metaSource, ...META.map((t) => `-${t}`), '-GPS:all', '-Orientation=1', ...extra, jpg] /* -n: exact values, not rounded for display */);
     if (r.code !== 0) throw new Problem(`The JPEG was exported, but copying the ${this.s.kind ?? 'slide'}'s metadata into it failed: ${(r.err || r.out).trim().slice(0, 200)}`);
   }
   /** Compares the JPEG's metadata with the source's, telling missing tags from changed ones; and checks the picture is upright exactly once.
    *  The one intended difference is the orientation tag, set to 1 because the pixels are turned upright. */
   async checkMetadata(jpg: string): Promise<string[]> {
     const read = async (f: string) => JSON.parse((await run('/usr/local/bin/exiftool', ['-json', '-n', ...META.map((t) => `-${t}`), '-GPSLatitude', '-GPSLongitude', '-GPSAltitude', '-Orientation', '-ImageWidth', '-ImageHeight', f])).out)[0];
-    const src = await read(this.s.arw), out = await read(jpg), lines: string[] = [], slide = this.s.kind !== 'photo', nk = this.nikon;
+    const src = await read(this.metaSource), out = await read(jpg), lines: string[] = [], slide = this.s.kind !== 'photo', nk = this.nikon;
     if (nk?.iso) src.ISO = nk.iso; if (nk?.lens) src.LensModel = nk.lens; // copied from Nikon's private data into the standard fields
     const tags = [...META, 'GPSLatitude', 'GPSLongitude', 'GPSAltitude'].map((t) => t.replace(/^EXIF:/, ''));
     const present = tags.filter((t) => src[t] !== undefined);
@@ -1002,6 +1010,7 @@ export class Session {
   async verify(jpg?: string | null, psd?: string | null): Promise<string> {
     const lines: string[] = [];
     lines.push(sha(this.s.arw) === this.s.startArwSha ? `Source copy (${path.basename(this.s.arw)}): unchanged (SHA-256 matches the start).` : `PROBLEM: the source copy (${path.basename(this.s.arw)}) changed.`);
+    if (this.s.exact) lines.push(existsSync(this.s.exact) && sha(this.s.exact) === this.s.sourceSha ? `Exact copy of the original (${path.basename(this.s.exact)}): unchanged.` : `PROBLEM: the session's exact copy of the original (${path.basename(this.s.exact)}) changed or is missing.`);
     lines.push(...this.checkOriginals());
     if (this.s.stem.toUpperCase() === 'DSC02703') { // Stage C's reference list: Ted's finished DSC02703 (Hand Edits/T002) and the Stage C originals
       const orig = path.join(process.env.HOME!, 'PhotoBridgeTrials/stage-c/log/originals.sha256');
@@ -1119,7 +1128,7 @@ export class Session {
         put(place('finished JPEG', p.jpg, R.returned, freeName(R.returned, names.photoJpg(t.working)))); // last: Import sees it only once the master is safe
       }
       const rec = { session: this.s.name, kind: t.kind, deliveredAt: at, approval: { code: p.code, issuedAt: p.at },
-        original: { path: this.s.source, sha: this.s.sourceSha ?? this.s.startArwSha }, prepared: this.s.prepared ? { path: this.s.prepared, sha: this.s.startArwSha } : null,
+        original: { path: this.s.source, sha: this.s.sourceSha ?? this.s.startArwSha }, prepared: this.s.prepared ? { path: this.s.prepared, sha: this.s.preparedSha ?? this.s.sourceSha ?? this.s.startArwSha } : null,
         settingsRevision: { n: this.s.rev, label: this.s.revisions[this.s.rev]!.label }, framing: p.framing ?? null, files: placed, notes,
         generatedContent: (this.s.removals ?? []).map((r) => ({ what: `object removed with Adobe Generative Fill ("${r.name}")`, layer: r.layer, alternative: r.alternative, approvedBy: `code ${r.code}, ${r.keptAt}` })),
         protectedFilesAtDelivery: this.checkOriginals() };

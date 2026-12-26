@@ -45,5 +45,6 @@ export function nikonTags(file: string): { iso: number | null; lens: string | nu
 }
 
 // Detaching a NEF in Tedography puts the library's copy in Trash, and attaching it again makes a new one. A NEF in Trash is therefore
-// never the library's original. For HEIC an extra copy in Trash still counts, as before.
-export const trashedNef = (file: string, media: string) => /\.nef$/i.test(file) && file.startsWith(`${media.replace(/\/+$/, '')}/Trash/`);
+// never the library's original. The same goes for JPEG and TIFF, which are often deleted and imported again. For HEIC an extra copy in
+// Trash still counts, as before.
+export const trashedCopy = (file: string, media: string) => /\.(nef|jpe?g|tiff?)$/i.test(file) && file.startsWith(`${media.replace(/\/+$/, '')}/Trash/`);

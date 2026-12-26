@@ -129,7 +129,7 @@ export async function selfCheck(s: State, jpg: string): Promise<SelfCheck> {
   } catch (e) { r.problems.push(`the master PSD could not be compared with the JPEG: ${problem(e)}.`); }
   // 5. The prepared copy Ted exported. Tedography may tidy it away.
   if (s.prepared && s.prepared !== s.source) { const h = hash(s.prepared);
-    if (h === s.startArwSha) r.ok.push('Prepared copy unchanged'); else if (existsSync(s.prepared)) r.problems.push(`the prepared copy ${s.prepared} has changed.`); else r.notes.push(`The prepared copy ${path.basename(s.prepared)} is no longer there; Tedography may have tidied it away.`); }
+    if (h === (s.preparedSha ?? s.sourceSha ?? s.startArwSha)) r.ok.push('Prepared copy unchanged'); else if (existsSync(s.prepared)) r.problems.push(`the prepared copy ${s.prepared} has changed.`); else r.notes.push(`The prepared copy ${path.basename(s.prepared)} is no longer there; Tedography may have tidied it away.`); }
   // 6. A slide's earlier display is kept, so Restore works.
   if (t.kind === 'slide') {
     const batch = path.basename(t.batchDir), lib = path.join(roots().scans, '..', 'Library'), mine = role('finished JPEG')?.sha.slice(0, 12);

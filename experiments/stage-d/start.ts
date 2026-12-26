@@ -1,15 +1,17 @@
 // Pilot step 3: starts a PhotoBridge session from the files Tedography prepared, so the result can be delivered back.
 //   Slide:  npx tsx start.ts <session> slide "<Slides/Hand Edits/<batch>/work/<slide>.ARW>"
 //           (after Prepare RAW for Lightroom in Tedography). The master scan in Slides/Scans/<batch>/ must be identical.
-//   Photo:  npx tsx start.ts <session> photo "<Edit/Active Edits/<name>__tdg<code>.HEIC or .NEF>"
+//   Photo:  npx tsx start.ts <session> photo "<Edit/Active Edits/<name>__tdg<code>.HEIC, .NEF, .JPG or .TIF>"
 //           (after Export in Tedography's Edit Queue). The original is the one library file in Media with the name the Edit
-//           Queue's manifest records and identical content; none or several is refused.
+//           Queue's manifest records and identical content or, if Lightroom has written into the export, the same picture
+//           (original.ts); none or several is refused.
 // Either way the session edits a disposable copy; setup.ts fingerprints the original and the existing finished edits.
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { roots } from './delivery.ts';
-import { trashedNef } from './nef.ts';
+import { trashedCopy } from './nef.ts';
+import { originalsOf } from './original.ts';
 import { findReference } from './reference.ts';
 import { sha, type State } from './session.ts';
 import { TRIALS } from './store.ts';
@@ -38,13 +40,12 @@ if (kind === 'slide') {
   const manifest = JSON.parse(readFileSync(R.manifest, 'utf-8')) as { entries: Array<{ sourceAssetId: string; originalFilename: string; exportedFilename?: string }> };
   const entry = manifest.entries.filter((e) => (e.exportedFilename ?? e.originalFilename).toLowerCase() === path.basename(prepared).toLowerCase());
   if (entry.length !== 1) fail(`the Edit Queue's manifest has ${entry.length} entries for ${path.basename(prepared)}; expected one`);
-  const want = sha(prepared);
-  const named = execFileSync('/usr/bin/find', [R.media, '-type', 'f', '-iname', entry[0]!.originalFilename], { encoding: 'utf-8', maxBuffer: 1 << 26 }).split('\n').filter((f) => f && !trashedNef(f, R.media));
-  const same = named.filter((f) => !f.split(path.sep).some((part) => part.startsWith('.')) && sha(f) === want);
-  if (same.length !== 1) fail(`expected one library original named ${entry[0]!.originalFilename} identical to the export in ${R.media}; found ${same.length} (of ${named.length} with that name)`);
+  const named = execFileSync('/usr/bin/find', [R.media, '-type', 'f', '-iname', entry[0]!.originalFilename], { encoding: 'utf-8', maxBuffer: 1 << 26 }).split('\n').filter((f) => f && !trashedCopy(f, R.media));
+  const { files: same, rewritten } = originalsOf(prepared, named.filter((f) => !f.split(path.sep).some((part) => part.startsWith('.'))), R.media);
+  if (same.length !== 1) fail(`expected one library original named ${entry[0]!.originalFilename} holding the export's picture in ${R.media}; found ${same.length} (of ${named.length} with that name)`);
   if (inside(same[0]!, R.activeEdits)) fail('the original cannot be inside Active Edits');
   if (/\.nef$/i.test(prepared)) try { libraryJpeg = findReference(same[0]!); } catch { /* only a help for ChatGPT: the edit can go on without it */ }
-  args = ['--source', prepared, '--original', same[0]!, '--protect', R.returned];
+  args = ['--source', prepared, '--original', same[0]!, '--protect', R.returned, ...(rewritten ? ['--rewritten'] : [])];
   target = { kind: 'photo', working: stem, preparedName: path.basename(prepared), assetId: entry[0]!.sourceAssetId, ...(/\.nef$/i.test(prepared) ? { replaces: true } : {}) };
 }
 

@@ -22,7 +22,7 @@ const st = (n: string) => JSON.parse(readFileSync(path.join(T, n, 'state.json'),
 const active = () => JSON.parse(readFileSync(path.join(T, 'active.json'), 'utf-8')).session as string;
 const log = (f: string) => existsSync(path.join(T, 'log', f)) ? readFileSync(path.join(T, 'log', f), 'utf-8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
 
-// The tree: two photos exported from the Edit Queue (one with Ted's work beside it), a JPEG export, a slide prepared by
+// The tree: two photos exported from the Edit Queue (one with Ted's work beside it), a PNG export, a slide prepared by
 // Prepare RAW for Lightroom, and a slide whose sidecar Lightroom has already changed (not waiting).
 const W1 = 'IMG_7171__tdg0f1023d0', W2 = 'IMG_4365__tdg61bf530d';
 put(J('Media/Trip/IMG_7171.HEIC'), path.join(REAL, 'img7171-d10/work/IMG_7171.HEIC'));
@@ -30,11 +30,11 @@ put(J(`Edit/Active Edits/${W1}.HEIC`), J('Media/Trip/IMG_7171.HEIC'));
 put(J('Media/Home/IMG_4365.HEIC'), path.join(REAL, `img4365-p5/work/${W2}.HEIC`));
 put(J(`Edit/Active Edits/${W2}.HEIC`), J('Media/Home/IMG_4365.HEIC'));
 put(J(`Edit/Active Edits/${W2}-Edit-1.psd`), 'Ted\'s own work in progress');
-put(J('Edit/Active Edits/IMG_0001__tdg00000001.jpg'), 'a JPEG export');
+put(J('Edit/Active Edits/IMG_0001__tdg00000001.png'), 'a PNG export');
 put(J('Edit/manifest.json'), JSON.stringify({ exportedAt: 'x', entries: [
   { sourceAssetId: 'a1', originalFilename: 'IMG_7171.HEIC', originalBasename: 'IMG_7171', note: 'faces too dark', exportedFilename: `${W1}.HEIC`, exportedAt: new Date(Date.now() - 600000).toISOString() },
   { sourceAssetId: 'a2', originalFilename: 'IMG_4365.HEIC', originalBasename: 'IMG_4365', note: '', exportedFilename: `${W2}.HEIC`, exportedAt: new Date(Date.now() - 300000).toISOString() },
-  { sourceAssetId: 'a3', originalFilename: 'IMG_0001.jpg', originalBasename: 'IMG_0001', note: '', exportedFilename: 'IMG_0001__tdg00000001.jpg' },
+  { sourceAssetId: 'a3', originalFilename: 'IMG_0001.png', originalBasename: 'IMG_0001', note: '', exportedFilename: 'IMG_0001__tdg00000001.png' },
   { sourceAssetId: 'a6', originalFilename: 'IMG_0002.HEIC', originalBasename: 'IMG_0002', note: 'two copies', exportedFilename: 'IMG_0002__tdg00000006.HEIC' },
   { sourceAssetId: 'a7', originalFilename: 'IMG_0003.HEIC', originalBasename: 'IMG_0003', note: 'changed since', exportedFilename: 'IMG_0003__tdg00000007.HEIC' },
   { sourceAssetId: 'a4', originalFilename: 'IMG_9999.HEIC', originalBasename: 'IMG_9999', note: '', exportedFilename: 'IMG_9999__tdg00000004.HEIC' }] })); // exported, since tidied away
@@ -59,12 +59,12 @@ check('the four new tools are offered', ['list_waiting', 'start_editing', 'set_a
 let r = await call('list_waiting');
 check('list_waiting with no session: both photos, Ted\'s note, the slide; newest first', !r.err && /IMG_4365[\s\S]*IMG_7171 \(photo[^\n]*Ted's note: "faces too dark"/.test(r.t) && /DSC06763 \(slide, batch TB\)/.test(r.t) && /No current session/.test(r.t), r.t);
 check('   Ted\'s work beside an export is pointed out', /IMG_4365[^\n]*Beside it in Active Edits: IMG_4365__tdg61bf530d-Edit-1\.psd/.test(r.t) || /Beside it in Active Edits: .*-Edit-1\.psd/.test(r.t), r.t.match(/IMG_4365[^\n]*/)?.[0]);
-check('   the JPEG export is listed as not supported; the Lightroom-edited slide and the tidied-away export are not listed', /- IMG_0001__tdg00000001\.jpg: JPG files are not supported yet/.test(r.t) && !/DSC00001|IMG_9999/.test(r.t), r.t);
+check('   the PNG export is listed as not supported; the Lightroom-edited slide and the tidied-away export are not listed', /- IMG_0001__tdg00000001\.png: PNG files are not supported yet/.test(r.t) && !/DSC00001|IMG_9999/.test(r.t), r.t);
 check('   an export with two identical originals: listed as can\'t start, naming both copies', /- IMG_0002__tdg00000006\.HEIC \(Ted's note: "two copies"\): 2 identical copies of the original in the library \(A\/IMG_0002\.HEIC; Trash\/IMG_0002\.HEIC\)/.test(r.t), r.t.match(/- IMG_0002[^\n]*/)?.[0]);
-check('   an export whose original has changed since: listed as can\'t start', /- IMG_0003__tdg00000007\.HEIC[^\n]*no identical original in the library \(1 file named IMG_0003\.HEIC, none identical\)/.test(r.t), r.t.match(/- IMG_0003[^\n]*/)?.[0]);
+check('   an export whose original has changed since: listed as can\'t start', /- IMG_0003__tdg00000007\.HEIC[^\n]*no original with the same picture in the library \(1 file named IMG_0003\.HEIC, none with this picture\)/.test(r.t), r.t.match(/- IMG_0003[^\n]*/)?.[0]);
 r = await call('start_editing', { name: 'IMG_0002' }); check('   start_editing it: refused with the same reason, nothing made', r.err && /2 identical copies/.test(r.t) && !readdirSync(T).some((n) => n.startsWith('img0002')), r.t);
 r = await call('session_status'); check('an editing tool with no session: refused, pointing to list_waiting', r.err && /list_waiting/.test(r.t), r.t);
-r = await call('start_editing', { name: 'IMG_0001' }); check('start_editing a JPEG: refused', r.err && /not supported/.test(r.t), r.t);
+r = await call('start_editing', { name: 'IMG_0001' }); check('start_editing a PNG: refused', r.err && /not supported/.test(r.t), r.t);
 r = await call('start_editing', { name: 'DSC00001' }); check('start_editing something not waiting: refused', r.err && /Nothing waiting matches/.test(r.t), r.t);
 r = await call('start_editing', { name: 'img_7171' });
 const s1 = r.t.match(/Started session (\S+):/)?.[1] ?? '';
