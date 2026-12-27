@@ -1246,7 +1246,10 @@ ChatGPT straightens, then pauses with Camera Raw open so that Ted can change the
 
 - `open -a "Adobe Photoshop 2027" <file>`, as Finder does, shows its window with the sidecar's settings. From a script, `DialogModes.ALL` shows a file chooser and `ERROR` opens the picture without the window.
 - **A HEIC without real adjustments opens without the window**, even with a crop. An exposure of +0.01 is enough to get the window; PhotoBridge adds it when the exposure is 0 and takes it out again.
-- **HEIC: Done writes the settings into the picture file and deletes the sidecar.** The orientation goes into the EXIF, not the settings. The picture data is unchanged. **RAW: Done writes the sidecar** and leaves the file alone.
+- **Where Done saves** (corrected 27 December 2026, see "A scan's settings are saved beside it" below):
+  - RAW: the sidecar. The file is left alone.
+  - HEIC whose EXIF names a camera maker: into the picture file, and the sidecar is deleted. The orientation goes into the EXIF, not the settings. The picture data is unchanged.
+  - HEIC that names no camera maker, such as PhotoBridge's copy of a scan: the sidecar. The file is left alone.
 - Cancel changes nothing.
 - The Delete key marks the picture for the Trash; Done then moves the file and its sidecar there.
 - While the window is open Photoshop answers nothing. Its buttons do nothing unless Photoshop is the front app, and a hidden Photoshop must be unhidden first.
@@ -1258,5 +1261,39 @@ Also fixed: if the session's own HEIC is ever opened in Camera Raw by hand, Phot
 Code: `handedit.ts`, `session.ts` (`openForTed`, `finishForTed`), `tools.ts`, `quiet.ts`.
 
 **Tests:** `handedit-test.ts` 75/75: turned JPEG, 16-bit TIFF, NEF and slide, the window imitated so that nothing appears in front of Ted. The real window: Done on a JPEG and a slide, Cancel and a deleted copy on a TIFF, each through the tool; the angle itself changed by Ted on a HEIC and a NEF before the tool existed. First live use, IMG_3161 the same day: ChatGPT set 2.5°, Ted changed it to 2.25° in Camera Raw, and it was taken over exactly. ChatGPT offered the tool only after a plugin refresh. Not yet tried: masks made in the window.
+
+### A scan's settings are saved beside it (img074, 27 December 2026)
+
+Ted changed luminance noise reduction from 43 to 90 in the window and clicked Done. PhotoBridge answered "Camera Raw left no settings of its own". His 90 was in the sidecar beside the throwaway HEIC; for a HEIC, PhotoBridge looked only inside the picture.
+
+**What decides it** (real window, the same 43 to 90 on disposable copies each time):
+
+| HEIC copy | Camera named in EXIF | Saved |
+|---|---|---|
+| img074, a scan | none | sidecar |
+| img074, smaller, or with other XMP | none | sidecar |
+| img074 with "Apple iPhone 6" added | Apple | in the picture |
+| img074 with "Canon EOS 5D" added | Canon | in the picture |
+| IMG_3161, an iPhone photo | Apple | in the picture |
+| IMG_3161 with its camera and maker notes removed | none | sidecar |
+
+Returning from Photoshop and the kind of setting have nothing to do with it. Every picture tested before had a camera name, so the first scan was the first failure.
+
+**Fix** (`handedit.ts` `savedWhere`, `session.ts` `finishForTed`): PhotoBridge goes by which file Camera Raw changed, the settings file or the picture, for every file type. It does not rely on the rule above. After an unexplained failure the throwaway copy is now kept, because Ted's change may be in it.
+
+**Tests:** `handedit-test.ts` now also has a scanned JPEG and a scanned TIFF (no camera named) and a phone's HEIC. For all seven pictures: noise reduction after returning from Photoshop; exposure, color, crop and angle together; every other setting unchanged; Cancel. The imitated window follows the table above. A full run takes longer than ten minutes; name pictures to run some of them (`npx tsx handedit-test.ts NIKON DSC06763`).
+
+**Camera Raw's real window**, on disposable copies through the tool:
+
+| Picture | Fresh: exposure, color, noise reduction, angle | Back from Photoshop: noise reduction | Cancel after a change |
+|---|---|---|---|
+| Scanned JPEG, turned | taken over, also a crop | taken over | nothing changed |
+| Scanned TIFF | taken over | taken over | nothing changed |
+| Phone HEIC, turned | taken over | taken over | nothing changed |
+| Nikon NEF | taken over | taken over | nothing changed |
+| Slide ARW | taken over | taken over | nothing changed |
+| Camera JPEG, turned | not repeated | taken over, with exposure | not repeated |
+
+Settings not touched stayed the same, each picture passed the delivery checks, and the originals were unchanged. When something was changed, Cancel first asks "Cancel all changes and dismiss Camera Raw?"; until Yes is clicked, PhotoBridge says the window is still open.
 
 **Clipboard:** `dustmagic_finish` left the full picture on Photoshop's clipboard. When Photoshop lost focus it showed "Could not export the clipboard because it is too big" and answered nothing until that was closed. The clipboard is now emptied after pasting.

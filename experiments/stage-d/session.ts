@@ -16,7 +16,7 @@ import { nikonTags } from './nef.ts';
 import { NOISE_JS, NOISE_SUFFIX } from './noise.ts';
 import { allowedArea, checkFill, chosenModel, fakeFill, isAdobeModel, GENERATE_JS, MARGIN, MAX_SELECTED, REMOVED } from './generative.ts';
 import { describeFraming, framingReport, type FramingReport } from './framing-report.ts';
-import { acrOf, camera, copyAcr, profileOf, savedSettings, throwaway, WINDOW_MARK } from './handedit.ts';
+import { acrOf, camera, copyAcr, profileOf, savedSettings, savedWhere, throwaway, WINDOW_MARK } from './handedit.ts';
 import { asIs } from './quiet.ts';
 import { strayText } from './exact.ts';
 import { freeName, names, place, placeText, replaceIfUnchanged, roots, type Placed } from './delivery.ts';
@@ -371,7 +371,8 @@ export class Session {
     record('manual.jsonl', { session: this.s.name, kind: 'creative', description: 'Camera Raw opened for Ted to adjust', detected: false });
     return notes;
   }
-  private dropHand() { const h = this.s.hand; this.s.hand = null; this.save(); if (h) rmSync(h.file, { force: true }); }
+  /** keep: after an unexplained failure the throwaway copy stays, because Ted's change may be in it. */
+  private dropHand(keep = false) { const h = this.s.hand; this.s.hand = null; this.save(); if (h && !keep) rmSync(h.file, { force: true }); }
   /** Ted has closed Camera Raw's window: takes over what he saved there, or finds that he changed nothing. */
   async finishForTed(): Promise<{ changed: boolean; text: string }> {
     const h = this.s.hand; if (!h) throw new Problem('Camera Raw is not open for Ted. Call this with step "open" first.');
@@ -380,12 +381,13 @@ export class Session {
     } catch (e) { if (e instanceof Busy) throw new Busy('Camera Raw\'s window is still open. Ask Ted to click Done in it (or Cancel, to keep the picture as it was), then call this again with step "finished". Nothing was changed.'); throw e; }
     // The Delete key marks the picture for the Trash in Camera Raw, and Done then moves it there: only this copy.
     if (!existsSync(h.file)) { this.dropHand(); throw new Problem('In Camera Raw the picture was marked for deletion (the Delete key does that, with a small trash can on the picture), so Done threw away the copy he was working on, and his changes with it. Nothing else is affected: the session is as it was before he opened Camera Raw, and the original was never involved. Offer to open Camera Raw again (step "open").'); }
-    const inside = this.s.raw === false, now = () => `${existsSync(h.xmp) ? sha(h.xmp) : '-'} ${sha(h.file)}`, was = `${h.xmpSha} ${h.fileSha}`;
+    const heic = this.s.raw === false, now = () => `${existsSync(h.xmp) ? sha(h.xmp) : '-'} ${sha(h.file)}`, was = `${h.xmpSha} ${h.fileSha}`;
     let seen = now(); for (let i = 0, same = 0; i < 20 && same < (seen === was ? 4 : 2); i++) { await new Promise((z) => setTimeout(z, 500)); const x = now(); same = x === seen ? same + 1 : 0; seen = x; } // Camera Raw may still be writing
     if (seen === was) { this.dropHand(); return { changed: false, text: 'Ted changed nothing in Camera Raw (he clicked Cancel, or closed the window): the settings are as before. If he did mean to change something, open it again.' }; }
-    if (!inside && sha(h.file) !== h.fileSha) { this.dropHand(); throw new Problem('Camera Raw changed the RAW copy itself, which has never happened before, so his change was not taken over. The session\'s own files are untouched. Tell Ted: Claude Code needs to look at this.'); }
+    const where = savedWhere({ file: h.fileSha, xmp: h.xmpSha }, { file: sha(h.file), xmp: existsSync(h.xmp) ? sha(h.xmp) : null });
+    if (!heic && sha(h.file) !== h.fileSha) { this.dropHand(true); throw new Problem('Camera Raw changed the RAW copy itself, which has never happened before, so his change was not taken over. The session\'s own files are untouched. Tell Ted: Claude Code needs to look at this.'); }
     const before = this.xml, eff = { ...this.s.effective }, c0 = readCrop(before, this.orientation0);
-    let xml: string; try { xml = savedSettings(h.file, h.xmp, inside); if (h.marked && getA(xml, 'crs:Exposure2012') === WINDOW_MARK) xml = setA(xml, 'crs:Exposure2012', '0.00'); } catch (e) { this.dropHand(); throw new Problem(`${(e as Error).message}, so Ted's change could not be taken over. The picture is as it was before he opened Camera Raw. Tell Ted: Claude Code needs to look at this.`); }
+    let xml: string; try { if (where === 'nowhere') throw new Error('Camera Raw deleted its settings file and saved nothing in the picture'); xml = savedSettings(h.file, h.xmp, where, c0.orientation); if (h.marked && getA(xml, 'crs:Exposure2012') === WINDOW_MARK) xml = setA(xml, 'crs:Exposure2012', '0.00'); } catch (e) { this.dropHand(true); throw new Problem(`${(e as Error).message}, so Ted's change could not be taken over. The picture is as it was before he opened Camera Raw. Tell Ted: Claude Code needs to look at this.`); }
     if (masksIn(xml).ai > 0 && existsSync(acrOf(h.file))) { copyAcr(h.file, this.s.arw); this.s.acrSha = sha(acrOf(this.s.arw)); }
     this.checkSidecar(); this.addRevision('adjusted by Ted in Camera Raw', xml);
     try { await this.ensureRender(); } catch (e) { this.rawUndo(); if (!(e instanceof Problem)) throw e; /* busy: "finished" can be tried again */ this.dropHand(); throw new Problem(`Ted's change could not be used, and the picture is back as it was before he opened Camera Raw. ${e.message}`); }
@@ -393,7 +395,7 @@ export class Session {
     const c1 = readCrop(xml, this.orientation0), d0 = displayedSize(c0), d1 = displayedSize(c1), turn = (c: typeof c0) => -c.angle * ([2, 4, 5, 7].includes(c.orientation) ? -1 : 1), deg = (v: number) => Math.abs(v) < 0.005 ? 'not turned' : `${Math.abs(v).toFixed(2)}° ${v > 0 ? 'clockwise' : 'counter-clockwise'}`;
     const out = [Math.abs(turn(c0) - turn(c1)) >= 0.005 ? `Angle: was ${deg(turn(c0))}, now ${deg(turn(c1))}.` : `Angle: unchanged (${deg(turn(c1))}).`, `Size: ${Math.round(d0.width)} × ${Math.round(d0.height)}, now ${Math.round(d1.width)} × ${Math.round(d1.height)} px.`];
     if (c0.orientation !== c1.orientation) out.push('He also turned the picture by a quarter or half turn, or mirrored it.');
-    const sliders = Object.keys(SLIDERS).filter((k) => k !== (inside ? 'temperature' : 'warmth')).flatMap((k) => { const key = `crs:${this.slider(k).key}`, a = getA(before, key) ?? eff[this.slider(k).key] ?? null, b = getA(xml, key) ?? this.s.effective[this.slider(k).key] ?? null; return a !== null && b !== null && Math.abs(Number(a) - Number(b)) > 1e-6 ? [`${k} ${a} → ${b}`] : []; });
+    const sliders = Object.keys(SLIDERS).filter((k) => k !== (heic ? 'temperature' : 'warmth')).flatMap((k) => { const key = `crs:${this.slider(k).key}`, a = getA(before, key) ?? eff[this.slider(k).key] ?? null, b = getA(xml, key) ?? this.s.effective[this.slider(k).key] ?? null; return a !== null && b !== null && Math.abs(Number(a) - Number(b)) > 1e-6 ? [`${k} ${a} → ${b}`] : []; });
     if (sliders.length) out.push(`Settings he changed: ${sliders.join(', ')}.`);
     const l0 = profileOf(before), l1 = profileOf(xml); if (l0 !== l1 && l1) out.push(`Profile: ${l0 ?? 'the default'}, now ${l1}.`);
     const m0 = masksIn(before), m1 = masksIn(xml); if (m0.ai !== m1.ai || m0.other !== m1.other) out.push('He changed masks in Camera Raw; they are kept.');

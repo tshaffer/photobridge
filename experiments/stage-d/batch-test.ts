@@ -24,7 +24,9 @@ const c = new Client({ name: 'batch-test', version: '0' }); await c.connect(new 
 const call = async (n: string, a: object = {}) => { const r: any = await c.callTool({ name: n, arguments: a as any }, { timeout: 180000 } as any); return { t: r.content.filter((x: any) => x.type === 'text').map((x: any) => x.text).join(' | '), err: !!r.isError, images: r.content.filter((x: any) => x.type === 'image').length }; };
 const batch = () => JSON.parse(readFileSync(path.join(T, 'batch.json'), 'utf-8')), stage = (n: string) => batch().pictures.find((p: any) => p.name.endsWith(n)).stage;
 const active = () => JSON.parse(readFileSync(path.join(T, 'active.json'), 'utf-8')).session as string, st = (n = active()) => JSON.parse(readFileSync(path.join(T, n, 'state.json'), 'utf-8'));
-const previews = () => Number(execFileSync('osascript', ['-l', 'JavaScript', '-e', `Application('Preview').documents().filter(function(d){ try { return d.path().indexOf(${JSON.stringify(BASE + '/')})===0; } catch(e){ return false; } }).length`], { encoding: 'utf-8' }));
+const askPreviews = () => Number(execFileSync('osascript', ['-l', 'JavaScript', '-e', `Application('Preview').documents().filter(function(d){ try { return d.path().indexOf(${JSON.stringify(BASE + '/')})===0; } catch(e){ return false; } }).length`], { encoding: 'utf-8' }));
+/** Preview quits by itself when its last window closes in the background, and answers -1708 meanwhile: ask again. */
+const previews = () => { for (let i = 0; ; i++) try { return askPreviews(); } catch (e) { if (i === 4) throw e; execFileSync('/bin/sleep', ['1']); } };
 // Windows a run that stopped early left open: only files of this test's own tree.
 execFileSync('osascript', ['-l', 'JavaScript', '-e', `Application('Preview').documents().filter(function(d){ try { return d.path().indexOf(${JSON.stringify(BASE + '/')})===0; } catch(e){ return false; } }).forEach(function(d){ d.close({ saving: 'no' }); })`]);
 check('no Preview windows of an earlier run', previews() === 0);

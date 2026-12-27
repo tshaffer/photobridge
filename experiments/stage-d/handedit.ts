@@ -1,6 +1,7 @@
 // Ted adjusts the picture himself in Camera Raw's own window (his request, 26 December 2026): ChatGPT straightens, he corrects the angle
 // by eye, and editing goes on from there. The window gets a throwaway copy of the source file, never the session's own, because Camera Raw
-// writes into a HEIC and deletes its settings file; a RAW file it leaves alone, and writes the settings file. Found on disposable copies.
+// may write into it. Where it saves (found on disposable copies): RAW: the settings file, always. HEIC whose EXIF names a camera maker: into the
+// picture, and the settings file is deleted. HEIC that names none, such as a scan (img074, 27 December 2026): the settings file.
 import { execFile, execFileSync } from 'node:child_process';
 import { chmodSync, constants, copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -34,9 +35,14 @@ export function usable(xmp: string, orientation: number): string {
   if (getA(x, 'crs:ProcessVersion') === null) throw new Error('Camera Raw left no settings of its own');
   return getA(x, 'tiff:Orientation') === null ? setTop(x, 'tiff:Orientation', String(orientation)) : x;
 }
-/** What Camera Raw saved for the throwaway copy: in the picture file itself (HEIC), or in the settings file beside it (RAW). */
-export function savedSettings(file: string, xmp: string, inside: boolean): string {
-  if (!inside) return usable(readFileSync(xmp, 'utf-8'), 1);
+/** Where Camera Raw saved, going by which file it changed: nothing here depends on knowing its rule (above), which another version may not keep. */
+export function savedWhere(was: { file: string; xmp: string }, now: { file: string; xmp: string | null }): 'nowhere' | 'beside' | 'inside' {
+  if (now.xmp !== null && now.xmp !== was.xmp) return 'beside'; // Camera Raw itself goes by the settings file when there is one
+  return now.file !== was.file ? 'inside' : 'nowhere'; // a deleted settings file and an unchanged picture: nothing was saved
+}
+/** What Camera Raw saved for the throwaway copy. orientation: the one the window was opened with, should the settings file not state it. */
+export function savedSettings(file: string, xmp: string, where: 'beside' | 'inside', orientation: number): string {
+  if (where === 'beside') return usable(readFileSync(xmp, 'utf-8'), orientation);
   const block = execFileSync(EXIFTOOL, ['-b', '-XMP', file], { encoding: 'utf-8', maxBuffer: 64 << 20 });
   const o = JSON.parse(execFileSync(EXIFTOOL, ['-j', '-n', '-IFD0:Orientation', file], { encoding: 'utf-8' }))[0].Orientation ?? 1;
   return usable(block, o);

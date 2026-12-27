@@ -91,7 +91,7 @@ It pauses only when you ask. This works for photos and slides, and must come **b
    - **Brightness and contrast:** open **Light** in the panel on the right.
    - **Color:** open **Color**. The profile is at the top of the panel.
    - To get back from the Crop tool to these sections, click the first small icon at the top right.
-3. Click **Done**, not Open. If the picture is right as it is, click **Cancel**.
+3. Click **Done**, not Open. If the picture is right as it is, click **Cancel**. If Camera Raw asks whether to cancel all changes, click **Yes**.
 4. Tell ChatGPT you're finished. It says what changed, shows you the picture and goes on from there.
 
 - Changes to part of a picture, such as a face or the sky, are made later in Photoshop, so you won't see them here.
