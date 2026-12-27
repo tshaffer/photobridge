@@ -13,6 +13,7 @@ The experimental service for repeating real editing sessions with ChatGPT. Instr
 | `safeguard.ts` | Safeguard tests with Photoshop busy (unattended) |
 | `safeguard-dialog.ts` | Safeguard test with a dialog open (needs Ted) |
 | `rehearse.ts` | Runs a whole session through the tools locally, only on a `rehearsal-*` session |
+| `tidy.ts` | Clears a session's large working files once `check_import` has verified the import |
 | `probe-sidecar.ts` | Checks that Camera Raw applies sliders added to SlideScan's minimal sidecar |
 
 Sessions live in `~/PhotoBridgeTrials/stage-d/<session>/`:
@@ -25,6 +26,8 @@ Sessions live in `~/PhotoBridgeTrials/stage-d/<session>/`:
 | `dustmagic/` | Handoff TIFFs |
 | `out/` | Final JPEGs |
 | `state.json` | The session's state |
+
+After a verified import, `tidy.ts` deletes the images in `work/`, `before/`, `dustmagic/`, `out/` and `review/`. Tests must not take pictures from delivered sessions: use the undelivered ones (`dsc06763-d9`, `img7171-d10`, `img8726-d3`, `img4436-d7`).
 
 `active.json` names the session the service uses. Records are in `log/`.
 

@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:f
 import path from 'node:path';
 if (process.env.PB_PREVIEW_SCRIPTING !== 'on') process.env.PB_PREVIEW_SCRIPTING = 'off';
 const { closeReview, openInPreview } = await import('./preview-review.ts');
-const HOME = process.env.HOME!, S = path.join(HOME, 'PhotoBridgeTrials/stage-d', process.argv[2] ?? 'dsc05525-p7');
+const HOME = process.env.HOME!, S = path.join(HOME, 'PhotoBridgeTrials/stage-d', process.argv[2] ?? 'dsc06763-d9');
 const REVIEW = path.join(HOME, 'PhotoBridgeTrials/preview-tests/review');
 let pass = 0, fail = 0; const check = (l: string, ok: boolean, info: unknown = '') => { ok ? pass++ : fail++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${l}${info !== '' ? `  (${String(info).slice(0, 300)})` : ''}`); };
 const sha = (f: string) => createHash('sha256').update(readFileSync(f)).digest('hex');

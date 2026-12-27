@@ -234,3 +234,5 @@ After Claude Code changes PhotoBridge, click the app in the Dock and choose **Re
 | **Record and settings** | the same folder | `Tedography/PhotoBridge Masters/Slides` |
 
 These are on the ShMedia drive. Keep the Photoshop files: they hold all the layers.
+
+While you edit, PhotoBridge also keeps working files on the Mac, in `~/PhotoBridgeTrials/stage-d`, about 500 MB a picture. When the import check says **verified**, it deletes the large ones by itself. It keeps its small records, and any Photoshop file that isn't also with the finished files on ShMedia. A picture that hasn't been checked, or didn't pass, keeps everything.

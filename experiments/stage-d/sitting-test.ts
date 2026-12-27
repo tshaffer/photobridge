@@ -27,7 +27,7 @@ const log = (f: string) => existsSync(path.join(T, 'log', f)) ? readFileSync(pat
 const W1 = 'IMG_7171__tdg0f1023d0', W2 = 'IMG_4365__tdg61bf530d';
 put(J('Media/Trip/IMG_7171.HEIC'), path.join(REAL, 'img7171-d10/work/IMG_7171.HEIC'));
 put(J(`Edit/Active Edits/${W1}.HEIC`), J('Media/Trip/IMG_7171.HEIC'));
-put(J('Media/Home/IMG_4365.HEIC'), path.join(REAL, `img4365-p5/work/${W2}.HEIC`));
+put(J('Media/Home/IMG_4365.HEIC'), path.join(REAL, 'img8726-d3/work/IMG_8726.HEIC')); // any second photo: delivered sessions keep no pictures (tidy.ts)
 put(J(`Edit/Active Edits/${W2}.HEIC`), J('Media/Home/IMG_4365.HEIC'));
 put(J(`Edit/Active Edits/${W2}-Edit-1.psd`), 'Ted\'s own work in progress');
 put(J('Edit/Active Edits/IMG_0001__tdg00000001.png'), 'a PNG export');
@@ -107,16 +107,25 @@ sx.delivering = null; sx.closed = { at: new Date().toISOString(), outcome: 'canc
   s.s.pending = { code: 'K7Q2', jpg: s.p('out', `${s.s.stem}-PhotoBridge.jpg`), jpgSha: sha(s.p('out', `${s.s.stem}-PhotoBridge.jpg`)), psd: s.p('work', `${s.s.stem}-PhotoBridge.psd`), psdSha: sha(s.p('work', `${s.s.stem}-PhotoBridge.psd`)), rev: s.s.rev, psState: null, at: new Date().toISOString() };
   s.save(); const t = await new Session(s.file).deliver('K7Q2'); check('IMG_7171 delivered (stand-in files)', /Delivered/.test(t), t); }
 const del = st(s1).delivered.files.find((f: any) => f.role === 'finished JPEG'), name = path.basename(del.path);
+// Clearing the working files (tidy.ts): only once verified. A few more files, as a real session has.
+const at1 = (...p: string[]) => path.join(T, s1, ...p), GO = [['before', 'photoshop-start.tif'], ['review', '01-Before.tif'], ['dustmagic', 'x-dm1.tif'], ['out', 'draft.jpg']], STAY = [['work', 'earlier-PhotoBridge.psd'], ['work', 'x.acr'], ['previews', '900-test.jpg'], ['original', 'x.jpg'], ['hand', '1', 'x.HEIC'], ['dustmagic', '_filelist.txt']];
+for (const f of [...GO, ...STAY]) put(at1(...f), `stand-in ${f.join('/')}`);
+const own1 = [st(s1).arw, at1('work', `${st(s1).stem}-PhotoBridge.psd`), at1('out', `${st(s1).stem}-PhotoBridge.jpg`)], all1 = () => [...own1, ...GO.map((f) => at1(...f))].filter(existsSync).length;
+r = await call('check_import', { session: s1 }); check('   not imported yet: no working file is cleared', all1() === 7 && !/Working files/.test(r.t), all1());
 r = await call('check_import', { session: s1 }); check('check_import before Import: NOT IMPORTED YET', !r.err && /IMPORT CHECK \(IMG_7171__tdg0f1023d0\): NOT IMPORTED YET\./.test(r.t) && /Import Edited Files/.test(r.t), r.t);
 renameSync(del.path, J('Media/Trip', name)); // what Import Edited Files does
 r = await call('check_import', { session: s1 });
 check('after Import: VERIFIED, beside the original, metadata and orientation checked, original unchanged', !r.err && /: VERIFIED\./.test(r.t) && /beside the original/.test(r.t) && /Metadata: \d+ tags match/.test(r.t) && /Orientation: upright once/.test(r.t) && /Original \(.*IMG_7171\.HEIC\): unchanged/.test(r.t), r.t);
+check('   verified: the large working files are cleared, the source copy and the delivered PSD included', all1() === 0 && /Working files: PhotoBridge cleared 7 of its own files/.test(r.t) && st(s1).tidied?.files === 7, r.t.match(/Working files.*/)?.[0]);
+check('   kept: another PSD (and said so), settings, previews, the exact original, the hand folder, the state', STAY.every((f) => existsSync(at1(...f))) && existsSync(st(s1).xmp) && existsSync(at1('state.json')) && /Kept: work\/earlier-PhotoBridge\.psd \(no identical copy is with the delivered files\)/.test(r.t), r.t.match(/Kept.*/)?.[0]);
+check('   nothing on the Tedography side was touched', st(s1).delivered.files.every((f: any) => f.role === 'finished JPEG' ? existsSync(J('Media/Trip', name)) : sha(f.path) === f.sha) && existsSync(st(s1).prepared) && existsSync(st(s1).source));
 check('   F: the whole picture is timed, from the export to the import', /Timing: exported → session started [\d.]+ min;[\s\S]*Whole picture: [\d.]+ min\./.test(r.t) && log('sessions.jsonl').some((e) => e.event === 'import checked' && e.outcome === 'verified' && e.timing?.whole > 9), r.t.match(/Timing:.*/)?.[0]);
 check('   it says whether Tedography has made its thumbnail', /not made its thumbnail yet/.test(r.t));
 check('   E: the self-check passed and says what it does not cover', /Self-check: all passed\./.test(r.t) && /Master PSD \(16-bit\) shows the same picture/.test(r.t) && /Not covered: how the picture looks/.test(r.t), r.t.match(/Self-check[\s\S]*/)?.[0]);
 { const f = st(s1).delivered.files.find((x: any) => x.role === 'master PSD').path, away = `${f}.away`; renameSync(f, away); r = await call('check_import', { session: s1 });
   check('   E: master PSD gone: FAILED, although the import itself matches', /: FAILED\./.test(r.t) && /PROBLEM: master PSD .* is missing/.test(r.t) && log('sessions.jsonl').at(-1).selfCheck.problems.length === 1, r.t.match(/Self-check[\s\S]*/)?.[0]); renameSync(away, f); }
 put(J('Derived/thumbnails', `${del.sha}.jpg`), 'thumb'); r = await call('check_import', { session: s1 }); check('   … and when it has', /has made its thumbnail/.test(r.t));
+check('   checked again with the working files gone: still VERIFIED, metadata read from the original', /: VERIFIED\./.test(r.t) && /Metadata: \d+ tags match/.test(r.t) && /Working files: already cleared\./.test(r.t), r.t);
 copyFileSync(J('Media/Trip', name), del.path); r = await call('check_import', { session: s1 }); check('in Media and still in Exported TIFFs: AMBIGUOUS', /: AMBIGUOUS\./.test(r.t) && /still in Exported TIFFs too/.test(r.t), r.t); unlinkSync(del.path);
 const keep = readFileSync(J('Media/Trip', name)); writeFileSync(J('Media/Trip', name), Buffer.concat([keep, Buffer.from('x')]));
 r = await call('check_import', { session: s1 }); check('a file with the delivery\'s name but other content: FAILED', /: FAILED\./.test(r.t) && /not its content/.test(r.t), r.t);
@@ -150,6 +159,15 @@ r = await call('check_import', { session: s4 }); check('after Replace: VERIFIED,
 put(path.join(disp, 'DSC06763__bbbbbbbbbbbb.jpg'), 'a later display'); r = await call('check_import', { session: s4 }); check('a newer display since: AMBIGUOUS', /: AMBIGUOUS\./.test(r.t) && /newer display/.test(r.t), r.t); unlinkSync(path.join(disp, 'DSC06763__bbbbbbbbbbbb.jpg'));
 writeFileSync(J('Slides/Library/TB/DSC06763.ARW'), 'changed'); r = await call('check_import', { session: s4 }); check('Library copy changed: FAILED', /: FAILED\./.test(r.t) && /PROBLEM: Tedography's Library copy/.test(r.t), r.t);
 copyFileSync(J('Slides/Scans/TB/DSC06763.ARW'), J('Slides/Library/TB/DSC06763.ARW'));
+check('slide: its working files were cleared once verified, its settings kept', !!st(s4).tidied && !existsSync(st(s4).arw) && !readdirSync(path.join(T, s4, 'work')).some((n) => /\.(psd|ARW)$/.test(n)) && existsSync(st(s4).xmp));
+{ const { tidy } = await import('./tidy.ts'), x = new Session(path.join(T, s4, 'state.json')), psd = x.p('work', 'x.psd'), master = x.s.delivered!.files.find((f: any) => f.role === 'master PSD')!, tif = x.p('before', 'x.tif');
+  copyFileSync(master.path, psd); put(tif, 'x'); renameSync(master.path, `${master.path}.away`);
+  let t = await tidy(x); check('tidy: the delivered PSD is not on ShMedia: the Mac\'s copy stays', existsSync(psd) && !existsSync(tif), t); renameSync(`${master.path}.away`, master.path);
+  const { record } = await import('./store.ts'); record('fixes.jsonl', { session: x.s.name, event: 'document left open', file: 'x.psd' });
+  t = await tidy(x); check('tidy: left open in Photoshop: the PSD stays', existsSync(psd) && /left open in Photoshop/.test(t), t); record('fixes.jsonl', { session: x.s.name, event: 'document closed', file: 'x.psd' });
+  t = await tidy(x); check('tidy: closed, and identical to the delivered one: cleared', !existsSync(psd), t);
+  put(tif, 'x'); const d = x.s.delivered; x.s.delivered = null; t = await tidy(x); check('tidy: a session that is not delivered is left alone', existsSync(tif) && /not finished/.test(t), t); x.s.delivered = d;
+  const dir = x.s.dir; x.s.dir = path.join(T, s1); t = await tidy(x); check('tidy: a session whose folder is not its own is left alone', existsSync(tif) && /not this session's folder/.test(t), t); x.s.dir = dir; }
 
 // ---- B in the Photoshop phase: set aside saves the PSD; resume reopens exactly that file ----
 if (PS) {

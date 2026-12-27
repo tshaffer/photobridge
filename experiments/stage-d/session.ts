@@ -87,6 +87,8 @@ export interface State {
   pending?: { code: string; jpg: string; jpgSha: string; psd: string | null; psdSha: string | null; rev: number; psState: string | null; at: string; framing?: FramingReport | null;
     /** Issued in a batch while Ted was away: not told to anyone, and refused, until the comparison has been opened for him. */ held?: boolean } | null;
   delivered?: { at: string; code: string; files: Placed[]; record: string } | null;
+  /** The large working files were cleared after a verified import (tidy.ts). */
+  tidied?: { at: string; files: number; bytes: number; kept: string[] } | null;
   closed?: { at: string; outcome: 'no_edit' | 'cancelled'; reason: string } | null;
   /** Change B: set aside to finish later (the PSD saved, any approval code cancelled). Cleared when resumed. */
   setAside?: { at: string; reason: string } | null;
@@ -241,8 +243,8 @@ export class Session {
     if (!photo && name === 'warmth') throw new Problem('warmth is for HEIC, JPEG and TIFF photos; this is a RAW file: use temperature (kelvin). Nothing was changed.');
     return photo && name === 'tint' ? { ...sl, key: 'IncrementalTint', min: -100, max: 100 } : sl;
   }
-  /** The file whose metadata the finished JPEG gets: the session's exact copy of the original. */
-  get metaSource() { return this.s.exact ?? this.s.arw; }
+  /** The file whose metadata the finished JPEG gets: the session's exact copy of the original, or, once the working files are cleared, the original itself (checkOriginals says whether it is unchanged). */
+  get metaSource() { const own = this.s.exact ?? this.s.arw; return this.s.delivered && this.s.source && !existsSync(own) ? this.s.source : own; }
   get xml() { return this.s.revisions[this.s.rev]!.xml; }
   p(...parts: string[]) { return path.join(this.s.dir, ...parts); }
 
@@ -1029,7 +1031,7 @@ export class Session {
     return { jpg, psd, report: await this.verify(jpg, psd) };
   }
   /** ISO and lens of a NEF whose standard fields lack them: older Nikons keep these only in their private data. */
-  private get nikon() { return /\.nef$/i.test(this.s.arw) ? nikonTags(this.s.arw) : null; }
+  private get nikon() { return /\.nef$/i.test(this.s.arw) ? nikonTags(this.metaSource) : null; }
   /** Capture date, time zone, location and camera into the exported JPEG, for photos and slides alike (agreed for the pilot, 2026-12-20).
    *  A slide's dates are the scanning camera's clock and are copied unchanged; Tedography keeps the slide's real date itself.
    *  Pixels are already turned upright, so the JPEG's orientation is set to normal. The source copy is only read. */
@@ -1043,6 +1045,7 @@ export class Session {
   /** Compares the JPEG's metadata with the source's, telling missing tags from changed ones; and checks the picture is upright exactly once.
    *  The one intended difference is the orientation tag, set to 1 because the pixels are turned upright. */
   async checkMetadata(jpg: string): Promise<string[]> {
+    if (!existsSync(this.metaSource)) return [`PROBLEM: the metadata cannot be checked: ${this.metaSource} was not found.`];
     const read = async (f: string) => JSON.parse((await run('/usr/local/bin/exiftool', ['-json', '-n', ...META.map((t) => `-${t}`), '-GPSLatitude', '-GPSLongitude', '-GPSAltitude', '-Orientation', '-ImageWidth', '-ImageHeight', f])).out)[0];
     const src = await read(this.metaSource), out = await read(jpg), lines: string[] = [], slide = this.s.kind !== 'photo', nk = this.nikon;
     if (nk?.iso) src.ISO = nk.iso; if (nk?.lens) src.LensModel = nk.lens; // copied from Nikon's private data into the standard fields
@@ -1315,7 +1318,7 @@ export class Session {
     const first = calls[0]?.at;
     return {
       session: this.s.name, picture: this.s.stem, kind: this.s.kind ?? 'slide', phase: this.s.phase,
-      state: this.s.delivered ? `delivered ${this.s.delivered.at} (code ${this.s.delivered.code}); check_import after Ted imports or replaces` : this.s.closed ? `closed (${this.s.closed.outcome})` : this.s.delivering ? 'INTERRUPTED DELIVERY: tell Ted; Claude Code checks it' : this.s.setAside ? `set aside ${this.s.setAside.at}: resume with start_editing` : this.s.pending ? this.s.pending.held ? 'prepared for approval; Ted has not seen it yet' : `approval code ${this.s.pending.code} outstanding` : 'editing',
+      state: this.s.delivered ? `delivered ${this.s.delivered.at} (code ${this.s.delivered.code}); check_import after Ted imports or replaces${this.s.tidied ? '; working files cleared' : ''}` : this.s.closed ? `closed (${this.s.closed.outcome})` : this.s.delivering ? 'INTERRUPTED DELIVERY: tell Ted; Claude Code checks it' : this.s.setAside ? `set aside ${this.s.setAside.at}: resume with start_editing` : this.s.pending ? this.s.pending.held ? 'prepared for approval; Ted has not seen it yet' : `approval code ${this.s.pending.code} outstanding` : 'editing',
       ...(this.s.note ? { teds_note: this.s.note } : {}),
       ...(notesFor(this.s.name).length ? { notes_from_claude_code: notesFor(this.s.name).map((n) => `${n.at}: ${n.text}`) } : {}),
       raw: { revision: this.s.rev, last_change: this.s.revisions[this.s.rev]!.label, ...this.settings() },

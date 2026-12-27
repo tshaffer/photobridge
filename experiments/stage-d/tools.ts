@@ -15,6 +15,7 @@ import { record, rows, TRIALS } from './store.ts';
 import { awayOn, describeBatch, importOutcome, importVerified, linkToBatch, loadBatch, nextFor, outcome, saveBatch, stayAwake, unfinishedIn, type Batch, type Entry } from './batch.ts';
 import { describeNotes, notesFor, recentNotes } from './notes.ts';
 import { describeSelfCheck, selfCheck } from './selfcheck.ts';
+import { tidy } from './tidy.ts';
 import { checkImport, describeWaiting, knownSessions, newSessionName, pictureTiming, resolve, startSession, type Known, type Waiting } from './sitting.ts';
 
 type Content = Array<{ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }>;
@@ -84,6 +85,7 @@ export function makeServer(): McpServer {
       const t = performance.now(); let s: Session;
       try { s = S(); } catch (e) { return { content: [{ type: 'text' as const, text: `${(e as Error).message} Call list_waiting, then start_editing for the picture Ted names.` }], isError: true }; }
       if (s.s.setAside && !WHILE_SET_ASIDE.has(name)) return { content: [{ type: 'text' as const, text: `Not done: the current session (${s.s.stem}) is set aside. Resume it with start_editing, or start the picture Ted names.` }], isError: true };
+      if (s.s.tidied && !WHILE_SET_ASIDE.has(name)) return { content: [{ type: 'text' as const, text: `Not done: ${s.s.stem} is finished. It was delivered and checked in Tedography, and its working files have been cleared. Start the picture Ted names with start_editing.` }], isError: true };
       if (NEEDS_TED.has(name) && away(s)) return { content: [{ type: 'text' as const, text: `Not done: ${name} needs Ted, and ${s.s.stem} is being edited without him. Finish what you can and call batch_next (put what Ted should decide in note). If Ted is here after all and wants this picture now, call start_editing for it first.` }], isError: true };
       if (switching) return { content: [{ type: 'text' as const, text: 'Blocked: PhotoBridge is changing the current picture. Try again when start_editing has answered.' }], isError: true };
       if (s.generating && !WHILE_GENERATING.has(name)) return { content: [{ type: 'text' as const, text: 'Blocked: Photoshop is generating a removal. Call remove_object with step "result" first. Nothing was changed.' }], isError: true };
@@ -273,8 +275,8 @@ Start by looking at the whole picture (preview_whole).`;
       b.working = null; saveBatch(b);
       switching = true; try { return [...closed, ...(await handOut(b, a.ted_is_here))]; } finally { switching = false; }
     });
-  sittingTool('check_import', 'After delivery, when Ted says he has imported (photo: Import Edited Files) or replaced the display (slide: Use Finished Edit as Display → Replace): finds the JPEG in Tedography\'s library and checks it is exactly this delivery\'s file, with its size, orientation and metadata, and that the original is unchanged (for a slide also Tedography\'s Library copy). Outcome: not imported yet, verified, failed, or ambiguous (needs investigation). Report the outcome to Ted in one line. Changes nothing.',
-    { session: z.string().max(80).optional().describe('the session to check; omit for the current one') }, reads, async (a, cur) => {
+  sittingTool('check_import', 'After delivery, when Ted says he has imported (photo: Import Edited Files) or replaced the display (slide: Use Finished Edit as Display → Replace): finds the JPEG in Tedography\'s library and checks it is exactly this delivery\'s file, with its size, orientation and metadata, and that the original is unchanged (for a slide also Tedography\'s Library copy). Outcome: not imported yet, verified, failed, or ambiguous (needs investigation). Report the outcome to Ted in one line. Changes nothing in Tedography or on ShMedia. Once verified, it clears PhotoBridge\'s own large working files for this picture from the Mac.',
+    { session: z.string().max(80).optional().describe('the session to check; omit for the current one') }, edits, async (a, cur) => {
       const k = a.session && a.session !== cur?.s.name ? knownSessions().find((x) => x.name === a.session) : null;
       if (a.session && a.session !== cur?.s.name && !k) throw new Problem(`No PhotoBridge session named ${a.session}.`);
       const s = k ? new Session(k.file) : cur;
@@ -285,8 +287,9 @@ Start by looking at the whole picture (preview_whole).`;
       if (self) { r.lines.push(...describeSelfCheck(self)); if (self.problems.length) r.outcome = 'failed'; else if (self.questions.length && r.outcome === 'verified') r.outcome = 'ambiguous'; }
       const tm = r.outcome === 'verified' ? pictureTiming(s.s, r.importedAt) : null;
       record('sessions.jsonl', { session: s.s.name, event: 'import checked', outcome: r.outcome, importedFile: r.importedFile, importedAt: r.importedAt, timing: tm?.row ?? null, selfCheck: self });
+      const cleared = r.outcome === 'verified' ? `\n${await tidy(s)}` : ''; // last: the outcome is already recorded
       const cn = notesFor(s.s.name), inBatch = r.outcome === 'verified' && withTed(s) ? '\nBatch: this picture is complete. Tell Ted the outcome and, in the same turn, call batch_next with current "done", ted_is_here true.' : '';
-      return [{ type: 'text', text: `IMPORT CHECK (${s.s.stem}): ${r.outcome.toUpperCase()}.\n${r.lines.join('\n')}${tm ? `\n${tm.text}` : ''}${cn.length ? `\nNotes from Claude Code on this picture:\n${describeNotes(cn)}` : ''}${inBatch}` }];
+      return [{ type: 'text', text: `IMPORT CHECK (${s.s.stem}): ${r.outcome.toUpperCase()}.\n${r.lines.join('\n')}${tm ? `\n${tm.text}` : ''}${cleared}${cn.length ? `\nNotes from Claude Code on this picture:\n${describeNotes(cn)}` : ''}${inBatch}` }];
     });
 
   const img = async (s: Session, file: string, caption: string, renderMs = 0): Promise<Content> => {

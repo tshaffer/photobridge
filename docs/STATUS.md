@@ -1297,3 +1297,14 @@ Returning from Photoshop and the kind of setting have nothing to do with it. Eve
 Settings not touched stayed the same, each picture passed the delivery checks, and the originals were unchanged. When something was changed, Cancel first asks "Cancel all changes and dismiss Camera Raw?"; until Yes is clicked, PhotoBridge says the window is still open.
 
 **Clipboard:** `dustmagic_finish` left the full picture on Photoshop's clipboard. When Photoshop lost focus it showed "Could not export the clipboard because it is too big" and answered nothing until that was closed. The clipboard is now emptied after pasting.
+
+## Working files cleared after a verified import (27 December 2026, Ted's request)
+
+Each picture left about 500 MB in `~/PhotoBridgeTrials/stage-d`; the Mac was down to 16 GB free. Claude Code cleared 51 delivered sessions by hand that day, with Ted's approval. Now `check_import` does it (`tidy.ts`), only when the outcome is **verified**.
+
+- **Deleted:** images in `work/`, `before/`, `dustmagic/`, `out/` and `review/`, including the source copy and the PSD that is identical to the delivered master.
+- **Kept:** `state.json`, settings, records, `previews/`, `original/`, `hand/`, and any PSD that is not identical to the delivered master, or that was left open in Photoshop.
+- **Checking again later still works:** the metadata is then compared with the original itself. The editing tools say that the picture is finished.
+- `check_import` is no longer marked read-only for ChatGPT, since it deletes PhotoBridge's own files.
+
+**Tests:** `sitting-test.ts` 66/66 (without Photoshop), `selfcheck-test.ts` 23/23, `delivery-test.ts` 36/36, `preview-test.ts` 10/10. The metadata check, read-only, passes for all 53 real deliveries, 51 of them already cleared. Not run: the tests that need Photoshop, and a live picture.
