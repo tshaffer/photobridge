@@ -24,12 +24,20 @@ export async function outOfSight<T>(fn: () => Promise<T>): Promise<T> {
 
 const UNHIDE = `ObjC.import('AppKit'); function run() { for (var i = 0; i < 40; i++) { var a = $.NSRunningApplication.runningApplicationsWithBundleIdentifier('com.adobe.Photoshop');
   if (a.count != 1) return 'not running'; var p = a.objectAtIndex(0); if (!p.hidden) return 'shown'; p.unhide; $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.05)); } return 'still hidden'; }`;
+export const unhide = () => new Promise((z) => execFile('/usr/bin/osascript', ['-l', 'JavaScript', '-e', UNHIDE], { timeout: 10000 }, z));
 /** Runs one command with Photoshop shown, though never brought forward, then out of sight again. Needed when the first document is opened: a document
  *  opened while Photoshop is hidden and has no other can't be copied or exported, even later ("The command Get is not currently available"). */
 export async function inSight<T>(fn: () => Promise<T>): Promise<T> {
   if (process.env.PB_SHOW_PHOTOSHOP === '1') return fn();
   showing++; if (stop) { clearTimeout(stop); stop = null; }
   const w = watcher; watcher = null; if (w) { w.ref(); await new Promise<void>((z) => { const late = setTimeout(z, 2000); w.once('exit', () => { clearTimeout(late); z(); }); w.kill(); }); }
-  try { await new Promise((z) => execFile('/usr/bin/osascript', ['-l', 'JavaScript', '-e', UNHIDE], { timeout: 10000 }, z)); return await fn(); }
+  try { await unhide(); return await fn(); }
   finally { showing--; void outOfSight(async () => {}); }
+}
+
+/** Runs a step without hiding Photoshop, or bringing it anywhere: Ted is using, or about to use, one of its windows (handedit.ts). */
+export async function asIs<T>(fn: () => Promise<T>): Promise<T> {
+  showing++; if (stop) { clearTimeout(stop); stop = null; }
+  const w = watcher; watcher = null; if (w) { w.ref(); await new Promise<void>((z) => { const late = setTimeout(z, 2000); w.once('exit', () => { clearTimeout(late); z(); }); w.kill(); }); }
+  try { return await fn(); } finally { showing--; }
 }

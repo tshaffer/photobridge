@@ -16,6 +16,8 @@ import { nikonTags } from './nef.ts';
 import { NOISE_JS, NOISE_SUFFIX } from './noise.ts';
 import { allowedArea, checkFill, chosenModel, fakeFill, isAdobeModel, GENERATE_JS, MARGIN, MAX_SELECTED, REMOVED } from './generative.ts';
 import { describeFraming, framingReport, type FramingReport } from './framing-report.ts';
+import { acrOf, camera, copyAcr, profileOf, savedSettings, throwaway, WINDOW_MARK } from './handedit.ts';
+import { asIs } from './quiet.ts';
 import { freeName, names, place, placeText, replaceIfUnchanged, roots, type Placed } from './delivery.ts';
 
 export class Problem extends Error {}
@@ -87,6 +89,8 @@ export interface State {
   closed?: { at: string; outcome: 'no_edit' | 'cancelled'; reason: string } | null;
   /** Change B: set aside to finish later (the PSD saved, any approval code cancelled). Cleared when resumed. */
   setAside?: { at: string; reason: string } | null;
+  /** Camera Raw's window is open for Ted on this throwaway copy (handedit.ts), with the fingerprints it was opened with. */
+  hand?: { file: string; xmp: string; fileSha: string; xmpSha: string; at: string; marked: boolean } | null;
   /** Change A/F: when Tedography prepared or exported the picture, and Ted's Edit Queue note (start_editing). */
   preparedAt?: string; note?: string;
   phase: 'raw' | 'photoshop';
@@ -251,6 +255,7 @@ export class Session {
   checkSidecar(): string[] {
     const notes: string[] = [];
     const now = existsSync(this.s.xmp) ? sha(this.s.xmp) : null;
+    if (now === null && this.s.raw === false && sha(this.s.arw) !== this.s.startArwSha) throw new Problem(`${path.basename(this.s.arw)}, PhotoBridge's own copy, was changed outside PhotoBridge, most likely by opening it in Camera Raw, which writes into the picture file. Nothing was changed. Tell Ted: Claude Code needs to look at this. To adjust a picture himself, he should use adjust_in_camera_raw.`);
     if (now === null) { writeFileSync(this.s.xmp, this.xml); notes.push('The sidecar was missing; PhotoBridge rewrote its current revision.'); }
     else if (now !== this.s.lastSidecarSha) {
       const xml = readFileSync(this.s.xmp, 'utf-8');
@@ -333,6 +338,63 @@ export class Session {
     this.addRevision(parts.join(', '), writeCrop(this.xml, r.crop));
     const d = displayedSize(r.crop);
     return [...notes, ...r.notes, `Expected size about ${Math.round(d.width)} × ${Math.round(d.height)} px.`];
+  }
+  /** Opens Camera Raw's window on a throwaway copy with the current settings, for Ted to adjust. */
+  async openForTed(): Promise<string[]> {
+    this.requireRaw();
+    if (this.s.hand) throw new Problem('Camera Raw is already open for Ted. When he says he is finished, call this with step "finished".');
+    const notes = this.checkSidecar(); await this.ensureRender();
+    let n = 1; while (existsSync(this.p('hand', String(n)))) n++;
+    const file = throwaway(this.s.arw, this.p('hand', String(n))), xmp = file.replace(/\.[^./]+$/, '.xmp');
+    let x = writeCrop(this.xml, readCrop(this.xml, this.orientation0));
+    if (getTop(x, 'crs:ProcessVersion') === null) x = setTop(this.s.raw === false ? x : keepAdobeColor(x), 'crs:ProcessVersion', PROCESS_VERSION);
+    const marked = this.s.raw === false && !Number(getA(x, 'crs:Exposure2012') ?? 0); if (marked) x = setA(x, 'crs:Exposure2012', WINDOW_MARK);
+    writeFileSync(xmp, x); copyAcr(this.s.arw, file);
+    this.s.hand = { file, xmp, fileSha: sha(file), xmpSha: sha(xmp), at: new Date().toISOString(), marked }; this.save();
+    try {
+      await asIs(async () => {
+        await camera.open(file);
+        // The window is open once Photoshop stops answering. If it answers with the picture open, there was no window.
+        for (let silent = 0, end = Date.now() + 60000; silent < 2;) {
+          if (Date.now() > end) throw new Problem('Camera Raw did not open the picture within a minute. Nothing was changed. If its window appears later, Ted can click Cancel in it.');
+          try {
+            if (await this.g.read<boolean>(`for (var i = app.documents.length - 1; i >= 0; i--) if (docPath(app.documents[i]) === ${q(file)}) { app.documents[i].close(SaveOptions.DONOTSAVECHANGES); return J(true); } return J(false);`, 3)) throw new Problem('Photoshop opened the picture without Camera Raw\'s window. Nothing was changed. Tell Ted: Claude Code needs to look at this.');
+            silent = 0; await new Promise((z) => setTimeout(z, 400));
+          } catch (e) { if (!(e instanceof Busy)) throw e; silent++; }
+        }
+        await camera.front();
+      });
+    } catch (e) { this.dropHand(); throw e; }
+    record('manual.jsonl', { session: this.s.name, kind: 'creative', description: 'Camera Raw opened for Ted to adjust', detected: false });
+    return notes;
+  }
+  private dropHand() { const h = this.s.hand; this.s.hand = null; this.save(); if (h) rmSync(h.file, { force: true }); }
+  /** Ted has closed Camera Raw's window: takes over what he saved there, or finds that he changed nothing. */
+  async finishForTed(): Promise<{ changed: boolean; text: string }> {
+    const h = this.s.hand; if (!h) throw new Problem('Camera Raw is not open for Ted. Call this with step "open" first.');
+    try {
+      await asIs(() => this.g.read(`for (var i = app.documents.length - 1; i >= 0; i--) if (docPath(app.documents[i]) === ${q(h.file)}) app.documents[i].close(SaveOptions.DONOTSAVECHANGES); return J(true);`, 8)); // he clicked Open instead of Done
+    } catch (e) { if (e instanceof Busy) throw new Busy('Camera Raw\'s window is still open. Ask Ted to click Done in it (or Cancel, to keep the picture as it was), then call this again with step "finished". Nothing was changed.'); throw e; }
+    // The Delete key marks the picture for the Trash in Camera Raw, and Done then moves it there: only this copy.
+    if (!existsSync(h.file)) { this.dropHand(); throw new Problem('In Camera Raw the picture was marked for deletion (the Delete key does that, with a small trash can on the picture), so Done threw away the copy he was working on, and his changes with it. Nothing else is affected: the session is as it was before he opened Camera Raw, and the original was never involved. Offer to open Camera Raw again (step "open").'); }
+    const inside = this.s.raw === false, now = () => `${existsSync(h.xmp) ? sha(h.xmp) : '-'} ${sha(h.file)}`, was = `${h.xmpSha} ${h.fileSha}`;
+    let seen = now(); for (let i = 0, same = 0; i < 20 && same < (seen === was ? 4 : 2); i++) { await new Promise((z) => setTimeout(z, 500)); const x = now(); same = x === seen ? same + 1 : 0; seen = x; } // Camera Raw may still be writing
+    if (seen === was) { this.dropHand(); return { changed: false, text: 'Ted changed nothing in Camera Raw (he clicked Cancel, or closed the window): the settings are as before. If he did mean to change something, open it again.' }; }
+    if (!inside && sha(h.file) !== h.fileSha) { this.dropHand(); throw new Problem('Camera Raw changed the RAW copy itself, which has never happened before, so his change was not taken over. The session\'s own files are untouched. Tell Ted: Claude Code needs to look at this.'); }
+    const before = this.xml, eff = { ...this.s.effective }, c0 = readCrop(before, this.orientation0);
+    let xml: string; try { xml = savedSettings(h.file, h.xmp, inside); if (h.marked && getA(xml, 'crs:Exposure2012') === WINDOW_MARK) xml = setA(xml, 'crs:Exposure2012', '0.00'); } catch (e) { this.dropHand(); throw new Problem(`${(e as Error).message}, so Ted's change could not be taken over. The picture is as it was before he opened Camera Raw. Tell Ted: Claude Code needs to look at this.`); }
+    if (masksIn(xml).ai > 0 && existsSync(acrOf(h.file))) { copyAcr(h.file, this.s.arw); this.s.acrSha = sha(acrOf(this.s.arw)); }
+    this.checkSidecar(); this.addRevision('adjusted by Ted in Camera Raw', xml);
+    try { await this.ensureRender(); } catch (e) { this.rawUndo(); if (!(e instanceof Problem)) throw e; /* busy: "finished" can be tried again */ this.dropHand(); throw new Problem(`Ted's change could not be used, and the picture is back as it was before he opened Camera Raw. ${e.message}`); }
+    this.dropHand();
+    const c1 = readCrop(xml, this.orientation0), d0 = displayedSize(c0), d1 = displayedSize(c1), turn = (c: typeof c0) => -c.angle * ([2, 4, 5, 7].includes(c.orientation) ? -1 : 1), deg = (v: number) => Math.abs(v) < 0.005 ? 'not turned' : `${Math.abs(v).toFixed(2)}° ${v > 0 ? 'clockwise' : 'counter-clockwise'}`;
+    const out = [Math.abs(turn(c0) - turn(c1)) >= 0.005 ? `Angle: was ${deg(turn(c0))}, now ${deg(turn(c1))}.` : `Angle: unchanged (${deg(turn(c1))}).`, `Size: ${Math.round(d0.width)} × ${Math.round(d0.height)}, now ${Math.round(d1.width)} × ${Math.round(d1.height)} px.`];
+    if (c0.orientation !== c1.orientation) out.push('He also turned the picture by a quarter or half turn, or mirrored it.');
+    const sliders = Object.keys(SLIDERS).filter((k) => k !== (inside ? 'temperature' : 'warmth')).flatMap((k) => { const key = `crs:${this.slider(k).key}`, a = getA(before, key) ?? eff[this.slider(k).key] ?? null, b = getA(xml, key) ?? this.s.effective[this.slider(k).key] ?? null; return a !== null && b !== null && Math.abs(Number(a) - Number(b)) > 1e-6 ? [`${k} ${a} → ${b}`] : []; });
+    if (sliders.length) out.push(`Settings he changed: ${sliders.join(', ')}.`);
+    const l0 = profileOf(before), l1 = profileOf(xml); if (l0 !== l1 && l1) out.push(`Profile: ${l0 ?? 'the default'}, now ${l1}.`);
+    const m0 = masksIn(before), m1 = masksIn(xml); if (m0.ai !== m1.ai || m0.other !== m1.other) out.push('He changed masks in Camera Raw; they are kept.');
+    return { changed: true, text: `TED'S CHANGE IS IN. ${out.join(' ')} Keep it: do not change what he set unless he asks. undo takes his change back as one step.` };
   }
   rawUndo(): string {
     this.requireRaw(); this.checkSidecar();
@@ -931,7 +993,7 @@ export class Session {
       var src = pbOpen(File(${q(dm.tiff)})); src.selection.selectAll(); src.selection.copy(); src.close(SaveOptions.DONOTSAVECHANGES);
       app.activeDocument = d; var olds = []; for (var i=0;i<d.layers.length;i++) if (d.layers[i].name === 'DustMagic Cleaned') olds.push(d.layers[i]);
       var top = olds.length ? olds[0] : d.layers[d.layers.length - 1]; d.activeLayer = top;
-      var pasted = d.paste(); pasted.name = 'DustMagic Cleaned';
+      var pasted = d.paste(); pasted.name = 'DustMagic Cleaned'; try { app.purge(PurgeTarget.CLIPBOARDCACHE); } catch (e) {} // left there, Photoshop complains that it is too big whenever Ted switches away from it
       for (var i=0;i<olds.length;i++) olds[i].remove();
       // Directly above the base pixels: below every adjustment layer.
       var bottom = d.layers[d.layers.length - 1]; pasted.move(bottom, ElementPlacement.PLACEBEFORE);
@@ -1154,6 +1216,7 @@ export class Session {
   async setAside(reason: string, keepCode = false): Promise<string> {
     this.finished(); this.noOpenRemoval();
     if (this.s.setAside) return `This session was already set aside (${this.s.setAside.at}).`;
+    if (this.s.hand) throw new Problem('Camera Raw is open for Ted. Ask him to click Done or Cancel in it, call adjust_in_camera_raw with step "finished", then set the session aside. Nothing was changed.');
     if (this.s.dustmagic) throw new Problem('DustMagic is open for this picture. When Ted has finished in DustMagic, call dustmagic_finish, then set the session aside. Nothing was changed.');
     if (this.g.outstanding && !(await this.g.reconcile())) throw new Blocked('A previous Photoshop step is still unresolved, so the document cannot be saved safely yet. Try again shortly. Nothing was changed.');
     const kept = keepCode ? this.s.pending : null;
@@ -1252,6 +1315,7 @@ export class Session {
       photoshop: this.s.ps ? { file: path.basename(this.s.ps.path), last_step: this.s.ps.state.replace(/^PB \S+ /, '') } : null,
       ...(this.s.removal ? { object_removal: `"${this.s.removal.name}": ${this.s.removal.phase === 'proposed' ? 'proposed, nothing sent' : this.s.removal.phase === 'generating' ? 'generating: call remove_object step result' : `waiting for Ted to keep or discard (alternative ${this.s.removal.shown} of ${this.s.removal.alternatives.length} shown)`}` } : {}),
       ...(this.s.removals?.length ? { generated_content: this.s.removals.map((r) => r.name) } : {}),
+      ...(this.s.hand ? { camera_raw: `open for Ted since ${this.s.hand.at}: when he is finished, call adjust_in_camera_raw with step "finished"` } : {}),
       dustmagic: this.s.dustmagic ? `open since ${Math.round((Date.now() - this.s.dustmagic.startedAt) / 1000)} s (${this.s.dustmagic.mode})` : 'not open',
       edit_safeguard: this.g.outstanding ? `BLOCKED: the outcome of "${this.g.outstanding.label}" is not yet established` : 'clear',
       metrics: { tool_calls: calls.length, elapsed_min: first ? Math.round((Date.now() - Date.parse(first)) / 6000) / 10 : 0, previews: this.s.counters.previews, manual_operations_logged: manual.length }

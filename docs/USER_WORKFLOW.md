@@ -73,6 +73,32 @@ If the library has only the JPEG, attach its NEF first: in Tedography's **Import
 6. In Tedography, choose **Use Finished Edit as Display…**, check the picture and click **Replace**.
 7. Tell ChatGPT "Replaced". PhotoBridge checks everything, and ChatGPT tells you the result.
 
+## Checking or changing the settings yourself
+
+You can have ChatGPT stop after its Camera Raw changes, so that you can check them and change them yourself. For example:
+
+> Edit IMG_3161. Make it horizontal, then let me check the angle in Camera Raw.
+
+> Edit IMG_1234. Make your Camera Raw changes, then open it in Camera Raw so I can check them before you continue.
+
+> That's too bright. Open it in Camera Raw and let me adjust it.
+
+It pauses only when you ask. This works for photos and slides, and must come **before** the Photoshop part of the edit.
+
+1. Camera Raw opens in Photoshop with ChatGPT's settings already in place. If you don't see it, click Photoshop in the Dock.
+2. Change what you like:
+   - **Angle or crop:** click the **Crop** tool, the second small icon from the top at the far right. The **Angle** slider appears in the panel. You can also drag just outside a corner of the frame to turn the picture.
+   - **Brightness and contrast:** open **Light** in the panel on the right.
+   - **Color:** open **Color**. The profile is at the top of the panel.
+   - To get back from the Crop tool to these sections, click the first small icon at the top right.
+3. Click **Done**, not Open. If the picture is right as it is, click **Cancel**.
+4. Tell ChatGPT you're finished. It says what changed, shows you the picture and goes on from there.
+
+- Changes to part of a picture, such as a face or the sky, are made later in Photoshop, so you won't see them here.
+- Masks made in this window haven't been tested yet.
+- Photoshop can't do anything else until you close the window, so ChatGPT waits.
+- **Don't press Delete in that window.** Camera Raw then marks the picture for the Trash. It is only a working copy, so nothing is lost except the changes you just made. Ask ChatGPT to open it again.
+
 ## Editing several pictures as a batch
 
 ChatGPT prepares all the pictures while you're away. Then you complete them with it, one at a time. A batch holds up to 20 pictures, slides and photos mixed if you like. Start with 5 or 6.
@@ -132,6 +158,7 @@ A photo is already finished, so it starts at step 4. In step 5, use **Import Edi
 | "Continue the batch" | Goes on without you, if ChatGPT stopped |
 | "What's waiting?" | Lists the pictures you've prepared or exported, and any you've set aside |
 | "Edit IMG_1234" | Starts that picture, or picks it up where you left off |
+| "Let me check the angle in Camera Raw" | Opens Camera Raw so you can set the angle, crop or other settings yourself |
 | "Set this picture aside" | Saves your work so you can finish later. Nothing is delivered |
 | "Cancel this picture" | Ends it without delivering anything. You can start again from the beginning later |
 | "Leave it as it is" | Ends it as needing no edit. Nothing is delivered |

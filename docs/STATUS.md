@@ -1237,3 +1237,26 @@ Built from the method tested on 24 December. **`flat.ts`** makes a HEIC copy of 
 - The refusal now says to move the copy out of Active Edits before exporting again.
 
 **Tests:** `rewritten-test.ts` 50/50 (JPEG, HEIC, TIFF; another picture, a re-saved picture, a damaged byte, two originals, an original only in Trash; originals and copies unchanged). `flat-test.ts` 107/107, now with a Lightroom-altered JPEG through Photoshop to a verified import. The four real photos started in a disposable session folder; DCP_0675 also through `start_editing` and Photoshop, then closed without delivery. No Tedography change was needed. **A running service must be restarted**; no tool inputs changed.
+
+## Ted adjusts the picture himself in Camera Raw (26 December 2026, Ted's request)
+
+ChatGPT straightens, then pauses with Camera Raw open so that Ted can change the angle, then goes on. Tool: `adjust_in_camera_raw`, step `open` and step `finished`. Only when he asks, only in the RAW phase, and not while a batch runs without him.
+
+**What Camera Raw 19.1 does** (seen on disposable copies, Ted changing the angle in two of them):
+
+- `open -a "Adobe Photoshop 2027" <file>`, as Finder does, shows its window with the sidecar's settings. From a script, `DialogModes.ALL` shows a file chooser and `ERROR` opens the picture without the window.
+- **A HEIC without real adjustments opens without the window**, even with a crop. An exposure of +0.01 is enough to get the window; PhotoBridge adds it when the exposure is 0 and takes it out again.
+- **HEIC: Done writes the settings into the picture file and deletes the sidecar.** The orientation goes into the EXIF, not the settings. The picture data is unchanged. **RAW: Done writes the sidecar** and leaves the file alone.
+- Cancel changes nothing.
+- The Delete key marks the picture for the Trash; Done then moves the file and its sidecar there.
+- While the window is open Photoshop answers nothing. Its buttons do nothing unless Photoshop is the front app, and a hidden Photoshop must be unhidden first.
+
+**So:** Camera Raw gets a throwaway copy in `<session>/hand/<n>`, never the session's own file. Afterwards the settings are read from the copy, become one revision (one undo), and are rendered and checked as always. If that fails, the session is put back as it was. Everything else is refused while the window is open (`hand` in state.json, which survives a restart). `quiet.ts` doesn't hide Photoshop meanwhile (`asIs`).
+
+Also fixed: if the session's own HEIC is ever opened in Camera Raw by hand, PhotoBridge now stops and says so. Before, it would have written its old settings back without a word.
+
+Code: `handedit.ts`, `session.ts` (`openForTed`, `finishForTed`), `tools.ts`, `quiet.ts`.
+
+**Tests:** `handedit-test.ts` 75/75: turned JPEG, 16-bit TIFF, NEF and slide, the window imitated so that nothing appears in front of Ted. The real window: Done on a JPEG and a slide, Cancel and a deleted copy on a TIFF, each through the tool; the angle itself changed by Ted on a HEIC and a NEF before the tool existed. First live use, IMG_3161 the same day: ChatGPT set 2.5°, Ted changed it to 2.25° in Camera Raw, and it was taken over exactly. ChatGPT offered the tool only after a plugin refresh. Not yet tried: masks made in the window.
+
+**Clipboard:** `dustmagic_finish` left the full picture on Photoshop's clipboard. When Photoshop lost focus it showed "Could not export the clipboard because it is too big" and answered nothing until that was closed. The clipboard is now emptied after pasting.
