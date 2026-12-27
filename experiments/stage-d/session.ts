@@ -18,6 +18,7 @@ import { allowedArea, checkFill, chosenModel, fakeFill, isAdobeModel, GENERATE_J
 import { describeFraming, framingReport, type FramingReport } from './framing-report.ts';
 import { acrOf, camera, copyAcr, profileOf, savedSettings, throwaway, WINDOW_MARK } from './handedit.ts';
 import { asIs } from './quiet.ts';
+import { strayText } from './exact.ts';
 import { freeName, names, place, placeText, replaceIfUnchanged, roots, type Placed } from './delivery.ts';
 
 export class Problem extends Error {}
@@ -130,6 +131,7 @@ function exportOne(d, e){
   if (e.region) dup.crop([UnitValue(e.region[0],'px'), UnitValue(e.region[1],'px'), UnitValue(e.region[0]+e.region[2],'px'), UnitValue(e.region[1]+e.region[3],'px')]);
   var w = dup.width.as('px'), h = dup.height.as('px');
   if (e.long) { var s = e.long / Math.max(w,h); if (s < 1) dup.resizeImage(UnitValue(Math.round(w*s),'px'), UnitValue(Math.round(h*s),'px'), undefined, ResampleMethod.BICUBIC); }
+  if (e.exact) { var x = new TiffSaveOptions(); x.imageCompression = TIFFEncoding.NONE; x.embedColorProfile = true; x.layers = false; x.alphaChannels = false; x.spotColor = false; dup.saveAs(File(e.exact), x, true); }
   dup.convertProfile('sRGB IEC61966-2.1', Intent.RELATIVECOLORIMETRIC, true, false);
   dup.bitsPerChannel = BitsPerChannelType.EIGHT;
   var r = {w: dup.width.as('px'), h: dup.height.as('px')};
@@ -138,7 +140,8 @@ function exportOne(d, e){
   dup.close(SaveOptions.DONOTSAVECHANGES);
   return r;
 }`;
-interface Exp { region?: [number, number, number, number] | null; long?: number | null; path: string; format: 'jpg' | 'tif8'; quality?: number; overlays?: Array<{ name: string; rgb: number[] }>; maskOnly?: boolean }
+interface Exp { region?: [number, number, number, number] | null; long?: number | null; path: string; format: 'jpg' | 'tif8'; quality?: number; overlays?: Array<{ name: string; rgb: number[] }>; maskOnly?: boolean;
+  /** also saves the same pixels here unconverted, in the document's own colors and bit depth: what checks compare (exact.ts) */ exact?: string }
 
 const AM = `
 function setCurve(pts){ var d = new ActionDescriptor(); var r = new ActionReference(); r.putEnumerated(c('AdjL'), c('Ordn'), c('Trgt')); d.putReference(c('null'), r);
@@ -769,9 +772,9 @@ export class Session {
     const area = spots.reduce((n, e) => n + (Math.PI / 4) * e.w * e.h, 0) / 100;
     if (area > MAX_REMOVAL) throw new Problem(`The spots cover ${area.toFixed(1)}% of the image; at most ${MAX_REMOVAL}% per call. This tool is for small blemishes. Nothing was changed.`);
     const strokes = spots.map((e) => spotStroke(e, W, H)), tag = `remove-${Date.now()}`;
-    const before = this.p('before', 'removal-before.tif'), after = this.p('before', 'removal-after.tif'), files = strokes.map((_, i) => this.p('work', `${tag}-${i}.bin`));
+    const before = this.p('before', 'removal-before.tif'), after = this.p('before', 'removal-after.tif'), files = strokes.map((_, i) => this.p('work', `${tag}-${i}.bin`)), X = ['before', 'after'].map((n) => this.p('before', `removal-${n}-exact.tif`)) as [string, string];
     mkdirSync(this.p('before'), { recursive: true });
-    await this.exportFrom(docId, [{ path: before, format: 'tif8' }]);
+    await this.exportFrom(docId, [{ path: before, format: 'tif8', exact: X[0] }]);
     let made: boolean;
     try {
       strokes.forEach((k, i) => writeFileSync(files[i]!, strokeData(k.pts)));
@@ -783,9 +786,10 @@ export class Session {
       let u: string; try { u = await this.psUndo(); } catch (e) { throw new Problem(`${why} It could NOT be undone automatically (${(e as Error).message}). Ask Ted to look at the document before continuing.`); }
       throw new Problem(`${why} ${u}`); };
     let c: Awaited<ReturnType<typeof checkRemoval>>;
-    try { await this.exportFrom(docId, [{ path: after, format: 'tif8' }]); c = await checkRemoval(before, after, strokes); } catch (e) { return undo(`The removal was made, but it could not be checked (${(e as Error).message}).`); }
+    try { await this.exportFrom(docId, [{ path: after, format: 'tif8', exact: X[1] }]); c = await checkRemoval(X[0], X[1], strokes); } catch (e) { return undo(`The removal was made, but it could not be checked (${(e as Error).message}).`); }
     record('remove.jsonl', { session: this.s.name, check: c });
-    if (c.stray) return undo(`The removal changed ${c.stray} pixels more than 3 px outside the spots (the farthest ${c.farthest} px away).`);
+    if (c.stray) return undo(`The removal changed ${c.stray} pixels more than 3 px outside the spots (the farthest ${c.farthest} px away; ${strayText(c.strays!)}).`);
+    X.forEach((f) => rmSync(f, { force: true }));
     if (c.changed.every((n) => !n)) return undo('The removal made no visible difference at any of the spots.');
     const boxes = strokes.map((k): [number, number, number, number] => { const xs = k.pts.map((p) => p[0]), ys = k.pts.map((p) => p[1]), m = k.brush / 2; return [Math.min(...xs) - m, Math.min(...ys) - m, Math.max(...xs) + m, Math.max(...ys) + m]; });
     return { before, after, W, H, boxes, made, unchanged: c.changed.flatMap((n, i) => (n ? [] : [i + 1])), farthest: c.farthest };
@@ -834,7 +838,7 @@ export class Session {
     if (code.trim().toUpperCase() !== r.code) throw new Problem('That is not the current approval code. Nothing was sent.');
     const { docId } = await this.currentDoc(), ps = this.s.ps!;
     if (ps.state !== r.base.state || ps.index !== r.base.index) { this.s.removal = null; this.save(); throw new Problem('The document changed after this removal was proposed, so the code is cancelled and nothing was sent. Propose it again.'); }
-    await this.exportFrom(docId, [{ path: this.p('before', 'object-before.tif'), format: 'tif8' }]);
+    await this.exportFrom(docId, [{ path: this.p('before', 'object-before.tif'), format: 'tif8', exact: this.p('before', 'object-before-exact.tif') }]);
     const m = await this.maskArea(docId, r.mask); if (!m || m.bounds.join() !== r.bounds.join() || Math.abs(m.coverage - r.coverage) > 0.01) throw new Problem('The mask is not the one Ted approved. Nothing was sent.');
     const model = chosenModel(); if (model && !isAdobeModel(model)) throw new Problem(`Photoshop's Generative Fill is set to another company's model ("${model}"), and Ted approved Adobe's only. Nothing was sent. Ask Ted to choose Adobe's Firefly model in Photoshop's Generative Fill bar, then restart Photoshop so the choice is saved, and try again with the same code.`);
     const fake = fakeFill(); r.phase = 'generating'; r.sentAt = Date.now(); this.save();
@@ -859,17 +863,18 @@ export class Session {
   }
   /** Every alternative is exported and checked over the whole picture against the picture before. */
   private async collect(r: Removal): Promise<void> {
-    const { docId } = await this.currentDoc(), before = this.p('before', 'object-before.tif'), area = await allowedArea(this.p('before', 'object-mask.tif'));
+    const { docId } = await this.currentDoc(), before = this.p('before', 'object-before-exact.tif'), now = this.p('before', 'object-after-exact.tif'), area = await allowedArea(this.p('before', 'object-mask.tif'));
     r.alternatives = [];
     for (let i = 0; i < 4; i++) {
       if (i || !fakeFill()) try { await this.showAlternative(r, i); } catch (e) { if (i && e instanceof Refused && /invalid parameters|not be available|made no change|made exactly|General Photoshop/i.test(e.message)) break; throw e; }
-      const file = this.p('before', `object-alternative-${i + 1}.tif`); await this.exportFrom(docId, [{ path: file, format: 'tif8' }]);
-      const c = await checkFill(before, file, area); record('generative.jsonl', { session: this.s.name, event: 'checked', name: r.name, alternative: i + 1, ...c });
-      if (c.outside) throw new Problem(`Alternative ${i + 1} changed ${c.outside} pixels more than ${MARGIN} px outside the selection.`);
+      const file = this.p('before', `object-alternative-${i + 1}.tif`); await this.exportFrom(docId, [{ path: file, format: 'tif8', exact: now }]);
+      const c = await checkFill(before, now, area); record('generative.jsonl', { session: this.s.name, event: 'checked', name: r.name, alternative: i + 1, ...c });
+      if (c.outside) throw new Problem(`Alternative ${i + 1} changed ${c.outside} pixels more than ${MARGIN} px outside the selection (${strayText(c.stray!)}). Do not try again with another selection: that would use more credits, and the selection is probably not the cause. Tell Ted that Claude Code should look at it; the pictures it needs are kept.`);
       if (!c.inside) throw new Problem('It made no visible difference.');
       r.alternatives.push({ n: i + 1, file, mean: Math.round(c.mean * 10) / 10 }); r.shown = i + 1;
     }
     if (r.alternatives.length > 1) { await this.showAlternative(r, 0); r.shown = 1; }
+    for (const f of [before, now]) rmSync(f, { force: true }); // kept only if a check fails, to find out why
     r.phase = 'review'; r.code = this.newCode(); this.save();
   }
   private async showAlternative(r: Removal, i: number) {

@@ -7,6 +7,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
+import { exact, type Stray } from './exact.ts';
 import { TRIALS } from './store.ts';
 
 export const REMOVED = 'Removed: ';
@@ -42,9 +43,11 @@ function pbFill(d){ var a = new ActionDescriptor(), r = new ActionReference(); r
   o.putObject(s('clio'), s('clio'), k); a.putObject(s('serviceOptionsList'), s('null'), o); a.putString(s('serviceVersion'), 'me_md');
   var m = new ActionDescriptor(); m.putString(s('in_painting'), 'me_md'); a.putObject(s('workflow_to_active_service_identifier_map'), s('null'), m);
   var x = executeAction(s('syntheticFill'), a, DialogModes.NO); return x.hasKey(s('serviceVersion')) ? x.getString(s('serviceVersion')) : 'unknown'; }
-function pbFakeFill(d, how, M){ if (how === 'slow') $.sleep(20000); var l = d.activeLayer.duplicate(); d.activeLayer = l; if (how === 'stray') d.selection.deselect(); l.applyGaussianBlur(60);
+function pbFakeFill(d, how, M){ if (how === 'slow') $.sleep(20000); var l = d.activeLayer.duplicate(); d.activeLayer = l; if (how === 'stray' || how === 'faint') d.selection.deselect(); l.applyGaussianBlur(60);
   if (how === 'error') throw new Error('test: the server refused');
-  if (how !== 'stray') { d.selection.load(M, SelectionType.REPLACE); var k = new ActionDescriptor(), r = new ActionReference(); k.putClass(c('Nw  '), c('Chnl')); r.putEnumerated(c('Chnl'), c('Chnl'), c('Msk ')); k.putReference(c('At  '), r); k.putEnumerated(c('Usng'), c('UsrM'), c('RvlS')); executeAction(c('Mk  '), k, DialogModes.NO); }
+  if (how !== 'stray') { var F = null; if (how === 'faint') { // also lets 2% of the change through in the bottom right corner
+      var W = d.width.as('px'), H = d.height.as('px'), g = new SolidColor(); g.rgb.red = g.rgb.green = g.rgb.blue = 6; F = M.duplicate(); d.activeChannels = [F]; d.selection.select([[W-60,H-60],[W,H-60],[W,H],[W-60,H]], SelectionType.REPLACE, 0, false); d.selection.fill(g, ColorBlendMode.NORMAL, 100, false); d.selection.deselect(); d.activeChannels = [d.channels[0], d.channels[1], d.channels[2]]; d.activeLayer = l; }
+    d.selection.load(F || M, SelectionType.REPLACE); if (F) F.remove(); var k = new ActionDescriptor(), r = new ActionReference(); k.putClass(c('Nw  '), c('Chnl')); r.putEnumerated(c('Chnl'), c('Chnl'), c('Msk ')); k.putReference(c('At  '), r); k.putEnumerated(c('Usng'), c('UsrM'), c('RvlS')); executeAction(c('Mk  '), k, DialogModes.NO); }
   executeAction(s('newPlacedLayer'), undefined, DialogModes.NO); }
 function pbGenerate(d, R, mask, name, fake){
   if (d.mode !== DocumentMode.RGB) throw new Error('the document is not RGB');
@@ -70,7 +73,6 @@ function pbAlternative(d, R, name, index){ var t = null; for (var i = 0; i < d.l
   d.activeLayer = t; var a = new ActionDescriptor(), r = new ActionReference(); r.putEnumerated(c('Lyr '), c('Ordn'), c('Trgt')); a.putReference(c('null'), r); a.putInteger(s('index'), index);
   executeAction(s('selectGeneratedVariation'), a, DialogModes.NO); }`;
 
-const load = async (f: string) => { const { data, info } = await sharp(f, { limitInputPixels: false }).removeAlpha().toColourspace('srgb').raw().toBuffer({ resolveWithObject: true }); return { d: data, W: info.width, H: info.height, c: info.channels }; };
 /** Where the fill may change the picture: the selection, widened by MARGIN. 255 = allowed. */
 export async function allowedArea(maskFile: string): Promise<{ d: Buffer; W: number; H: number }> {
   const { data, info } = await sharp(maskFile, { limitInputPixels: false }).removeAlpha().extractChannel(0).threshold(2).raw().toBuffer({ resolveWithObject: true }), { width: W, height: H } = info;
@@ -79,11 +81,16 @@ export async function allowedArea(maskFile: string): Promise<{ d: Buffer; W: num
     for (let l = 0; l < lines; l++) { let last = -1e9; for (let i = 0; i < along; i++) { const p = l * jump + i * step; if (src[p]) last = i; if (i - last <= MARGIN) out[p] = 255; } last = 1e9; for (let i = along - 1; i >= 0; i--) { const p = l * jump + i * step; if (src[p]) last = i; if (last - i <= MARGIN) out[p] = 255; } } return out; };
   return { d: pass(pass(data, W, 1, H, W), H, W, W, 1), W, H };
 }
-/** Compares the whole picture before and after: changed pixels inside and outside the allowed area, and the mean change inside (0 to 255). */
-export async function checkFill(before: string, after: string, area: { d: Buffer; W: number; H: number }): Promise<{ inside: number; outside: number; mean: number }> {
-  const A = await load(before), B = await load(after);
-  if (A.W !== B.W || A.H !== B.H || A.W !== area.W || A.H !== area.H || A.c !== B.c) throw new Error('the pictures before and after differ in size');
-  let inside = 0, outside = 0, sum = 0;
-  for (let i = 0, p = 0; i < area.d.length; i++, p += A.c) { const q = Math.abs(A.d[p]! - B.d[p]!) + Math.abs(A.d[p + 1]! - B.d[p + 1]!) + Math.abs(A.d[p + 2]! - B.d[p + 2]!); if (!q) continue; if (area.d[i]) { inside++; sum += q / 3; } else outside++; }
-  return { inside, outside, mean: inside ? sum / inside : 0 };
+/** Compares the whole picture before and after, from exact exports (exact.ts). Inside the allowed area: pixels changed by at least 1 of 255, and
+ *  their mean change (0 to 255). Outside it: every pixel with any difference at all, however small. */
+export async function checkFill(before: string, after: string, area: { d: Buffer; W: number; H: number }): Promise<{ inside: number; outside: number; mean: number; stray?: Stray }> {
+  const A = await exact(before), B = await exact(after);
+  if (A.W !== B.W || A.H !== B.H || A.W !== area.W || A.H !== area.H || A.level !== B.level) throw new Error('the pictures before and after differ in size or bit depth');
+  let inside = 0, outside = 0, sum = 0, most = 0; const box: Stray['box'] = [A.W, A.H, -1, -1];
+  for (let i = 0, p = 0; i < area.d.length; i++, p += 3) {
+    const r = Math.abs(A.d[p]! - B.d[p]!), g = Math.abs(A.d[p + 1]! - B.d[p + 1]!), b = Math.abs(A.d[p + 2]! - B.d[p + 2]!), m = Math.max(r, g, b); if (!m) continue;
+    if (area.d[i]) { if (m >= A.level) { inside++; sum += (r + g + b) / 3 / A.level; } continue; }
+    outside++; most = Math.max(most, m / A.level); const x = i % A.W, y = (i / A.W) | 0; box[0] = Math.min(box[0], x); box[1] = Math.min(box[1], y); box[2] = Math.max(box[2], x); box[3] = Math.max(box[3], y);
+  }
+  return { inside, outside, mean: inside ? sum / inside : 0, ...(outside ? { stray: { count: outside, most, box } } : {}) };
 }

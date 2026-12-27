@@ -2,7 +2,7 @@
 // Photoshop's "toolRecording" command takes a stroke as undocumented binary data: a header, a count, and 63 bytes per
 // point with x and y in image pixels. The layout was learned from one stroke recorded in Photoshop 28.1. Generative AI
 // is always off, with no way to turn it on, so the picture stays on this Mac. Never use removeButton: it always uploads.
-import sharp from 'sharp';
+import { exact, type Stray } from './exact.ts';
 export type Pt = [number, number];
 export interface Spot { x: number; y: number; w: number; h: number }
 export interface Stroke { pts: Pt[]; brush: number }
@@ -38,18 +38,19 @@ function outside(x: number, y: number, k: Stroke): number {
   for (let j = 1; j < k.pts.length; j++) { const [ax, ay] = k.pts[j - 1]!, [bx, by] = k.pts[j]!, dx = bx - ax, dy = by - ay, t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1))); m = Math.min(m, Math.hypot(x - ax - t * dx, y - ay - t * dy)); }
   return m - k.brush / 2;
 }
-const load = async (f: string) => { const { data, info } = await sharp(f, { limitInputPixels: false }).removeAlpha().raw().toBuffer({ resolveWithObject: true }); return { d: data, W: info.width, H: info.height }; };
-/** Compares the picture before and after at full size: how much of each spot visibly changed, and the farthest changed pixel outside the brush. */
-export async function checkRemoval(before: string, after: string, strokes: Stroke[]): Promise<{ changed: number[]; farthest: number; stray: number }> {
-  const A = await load(before), B = await load(after);
-  if (A.W !== B.W || A.H !== B.H || A.d.length !== B.d.length) throw new Error('the pictures before and after differ in size');
-  const changed = strokes.map(() => 0); let farthest = 0, stray = 0; const c = A.d.length / (A.W * A.H);
-  for (let y = 0, i = 0; y < A.H; y++) for (let x = 0; x < A.W; x++, i += c) {
-    if (A.d[i] === B.d[i] && A.d[i + 1] === B.d[i + 1] && A.d[i + 2] === B.d[i + 2]) continue;
-    let m = Infinity; strokes.forEach((k, n) => { const q = outside(x + 0.5, y + 0.5, k); if (q < 3) changed[n]!++; m = Math.min(m, q); });
-    if (m > farthest) farthest = m; if (m > 3) stray++;
+/** Compares the picture before and after at full size, from exact exports (exact.ts): how much of each spot visibly changed (at least 1 of 255),
+ *  and the farthest pixel outside the brush with any difference at all, however small. */
+export async function checkRemoval(before: string, after: string, strokes: Stroke[]): Promise<{ changed: number[]; farthest: number; stray: number; strays?: Stray }> {
+  const A = await exact(before), B = await exact(after);
+  if (A.W !== B.W || A.H !== B.H || A.level !== B.level) throw new Error('the pictures before and after differ in size or bit depth');
+  const changed = strokes.map(() => 0), box: Stray['box'] = [A.W, A.H, -1, -1]; let farthest = 0, stray = 0, most = 0;
+  for (let y = 0, i = 0; y < A.H; y++) for (let x = 0; x < A.W; x++, i += 3) {
+    const v = Math.max(Math.abs(A.d[i]! - B.d[i]!), Math.abs(A.d[i + 1]! - B.d[i + 1]!), Math.abs(A.d[i + 2]! - B.d[i + 2]!)); if (!v) continue;
+    let m = Infinity; strokes.forEach((k, n) => { const q = outside(x + 0.5, y + 0.5, k); if (q < 3 && v >= A.level) changed[n]!++; m = Math.min(m, q); });
+    if (m > farthest) farthest = m;
+    if (m > 3) { stray++; most = Math.max(most, v / A.level); box[0] = Math.min(box[0], x); box[1] = Math.min(box[1], y); box[2] = Math.max(box[2], x); box[3] = Math.max(box[3], y); }
   }
-  return { changed, farthest: Math.round(farthest * 10) / 10, stray };
+  return { changed, farthest: Math.round(farthest * 10) / 10, stray, ...(stray ? { strays: { count: stray, most, box } } : {}) };
 }
 
 /** Photoshop side. Everything above the retouching layer is hidden while the tool samples, then shown again. */

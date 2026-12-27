@@ -19,7 +19,7 @@ The selection is refined with the usual mask tools (`refine_mask`, `combine_mask
 
 - An upload code covers one selection, once. Any edit after the proposal cancels it.
 - Until a result is kept or discarded, no other edit, save, delivery, set-aside, DustMagic, return to RAW or close is possible.
-- Changes more than 40 px outside the selection: the result is taken back automatically. (Photoshop's own mask reaches about 11 px outside, to blend the edge.)
+- Any change more than 40 px outside the selection, however small, at the document's full precision (16 bit): the result is taken back automatically. (Photoshop's own mask reaches about 11 px outside, to blend the edge.)
 - Any failure takes the picture back to the step before. If that can't be done, it says so.
 - **Model.** Photoshop uses the model last chosen in its own Generative Fill bar, whatever the script asks for. Before sending, PhotoBridge reads that choice from Photoshop's preferences and refuses another company's model; afterwards it checks the model Photoshop reports. *Limit:* the preferences are only as recent as Photoshop's last save of them, so a partner model chosen since then is caught only after the upload.
 - The delivery report and `record.json` name the generated content. The JPEG itself carries no tag about it (checked).
@@ -74,3 +74,26 @@ In DSC03232 all three alternatives removed the man and shadow cleanly at the siz
 **First live use (22 December 2026):** DSC03232 through ChatGPT on P 18. One generation (54 s), Ted kept alternative 3, delivered and verified. See picture 15 in [PHASE2_TIMING.md](PHASE2_TIMING.md).
 
 Not yet tried: an object in front of a face or person; a very large area at full size.
+
+## Two good results refused by mistake (IMG_3161, 26 December 2026)
+
+Firefly was asked twice to remove people. Both results were refused: "Alternative 1 changed 583 (then 572) pixels more than 40 px outside the selection".
+
+**Cause: the check, not Firefly.** The check compared 8-bit copies. Photoshop's conversion from 16 to 8 bit is not repeatable for some picture sizes.
+
+| Evidence | Result |
+|---|---|
+| The 572 pixels of attempt 2 (its files were kept) | all exactly 1 level of 255, up and down about equally, all in one block of 9 x 112 px in the bottom right corner (x 3072 to 3080, y 2048 to 2159); the walkers were at the top left |
+| Nothing between the edge of the fill and that block | the fill itself ended within 20 px of the selection's box |
+| Three 8-bit exports of that session with no fill in the picture | differ from each other in 546 to 577 pixels, in the same block, by 1 level |
+| The same file exported five times in a row, 8 bit | about 1,000 color values differ each time, same block, 1 level |
+| The same, 16 bit | 0 differ |
+| Two earlier real Firefly layers (DSC03232, kitties), 16 bit, with and without the layer | nothing at all changed more than 16 px from the selection |
+
+Attempt 1's pictures were overwritten by attempt 2, so its pixels can't be examined. Its count fits: 583, against 546 to 577 without any fill. The picture is 3081 px wide, so the last column of Photoshop's 1024 px tiles is only 9 px wide. At 3101 and 2600 px wide the noise did not appear. Why Photoshop does it is not known.
+
+**Fix:** `remove_object` and `remove_spots` now compare the document's own pixels, unconverted, in 16 bit (`exact.ts`). The limits (40 px and 3 px) are unchanged, and any difference beyond them is refused, however small; 8 bit could not see changes under half a level. The message gives the size and place of the change, and the compared pictures are kept after a refusal.
+
+**Not needed: limiting the layer further.** Photoshop's own mask on the generated layer already ends 12 to 16 px outside the selection. A harder limit would only spoil the blending there.
+
+**Test:** `exact-test.ts`, on a copy of IMG_3161 at the size that failed, with a stand-in for Adobe's server (nothing uploaded): 16/16. It accepts the walkers and four separate areas, and still refuses a 2% strong change in the very block that has the noise. Rerun: spots 32/32, object 46/46 and restart 13/13, delivery through Photoshop (slide) 20/20, noise 22/22. Not yet tried: a new real Firefly removal with the corrected check.
