@@ -83,6 +83,14 @@ export async function framingReport(o: { kind: 'slide' | 'photo'; startCrop: Cro
   };
 }
 
+/** A revision measures its Photoshop stage from the delivered version. If that was itself cropped in Photoshop, the crop is still in the picture. */
+export function sinceDelivered(was: FramingReport, now: FramingReport): FramingReport {
+  if (!was.photoshop?.changed) return now;
+  const kept = now.photoshop?.changed ? now.photoshop.area_kept_pct : 100, of = (v: number) => r1(v * (kept ?? 100) / 100);
+  return { ...now, photoshop: now.photoshop?.changed ? { ...now.photoshop, note: `${now.photoshop.note ?? 'changed in this revision'}; the delivered version had already been cropped in Photoshop, and both are counted in the final framing` } : was.photoshop,
+    final: { ...now.final, area_kept_of_start_pct: of(was.final.area_kept_of_start_pct), area_kept_of_original_pct: of(was.final.area_kept_of_original_pct) } };
+}
+
 /** One paragraph for ChatGPT and Ted. */
 export function describeFraming(f: FramingReport): string {
   const sz = (x: { width: number; height: number }) => `${x.width} × ${x.height}`;

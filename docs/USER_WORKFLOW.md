@@ -158,6 +158,7 @@ A photo is already finished, so it starts at step 4. In step 5, use **Import Edi
 | "Continue the batch" | Goes on without you, if ChatGPT stopped |
 | "What's waiting?" | Lists the pictures you've prepared or exported, and any you've set aside |
 | "Edit IMG_1234" | Starts that picture, or picks it up where you left off |
+| "Revise IMG_1234: …" | Changes a photo that was already delivered, starting from the finished version |
 | "Let me check the angle in Camera Raw" | Opens Camera Raw so you can set the angle, crop or other settings yourself |
 | "Set this picture aside" | Saves your work so you can finish later. Nothing is delivered |
 | "Cancel this picture" | Ends it without delivering anything. You can start again from the beginning later |
@@ -201,7 +202,19 @@ For small spots, ChatGPT can use a different tool that stays on your Mac. Scratc
 - **Nikon photo:** choose **Display History…** in Tedography and restore the earlier display.
 - **Slide:** choose **Display History…** in Tedography and restore the earlier display.
 
-PhotoBridge can't yet revise a picture it has already delivered.
+### Revising a delivered photo
+
+Tell ChatGPT "Revise IMG_1234" and what to change, such as "Revise IMG_6303: remove my shadow". You don't need to export the photo again.
+
+- The edit goes on from the finished version, with its Photoshop layers, not from the original. Only a copy is opened: the finished version stays as it is.
+- The comparison in Preview shows the version you had and the new one.
+- You approve it with a code and use **Import Edited Files**, as usual.
+- **HEIC, JPEG and TIFF photos:** the revision is another photo (`…_v2`) beside the original. Delete the earlier edited copy if you no longer want it.
+- **Nikon photos:** the revision replaces the display, and the earlier one stays in **Display History**. Import the earlier version first if it's still waiting: PhotoBridge asks for this.
+- If you changed the Photoshop file yourself since, the revision includes your changes.
+- "Edit IMG_1234" doesn't reopen a finished photo. ChatGPT asks whether you want to revise it.
+
+PhotoBridge can't yet revise a **slide** it has already delivered. Use **Continue Photoshop Edit** in Tedography.
 
 ## Stopping
 

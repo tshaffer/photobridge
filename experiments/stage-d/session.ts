@@ -15,7 +15,7 @@ import { notesFor } from './notes.ts';
 import { nikonTags } from './nef.ts';
 import { NOISE_JS, NOISE_SUFFIX } from './noise.ts';
 import { allowedArea, checkFill, chosenModel, fakeFill, isAdobeModel, GENERATE_JS, MARGIN, MAX_SELECTED, REMOVED } from './generative.ts';
-import { describeFraming, framingReport, type FramingReport } from './framing-report.ts';
+import { describeFraming, framingReport, sinceDelivered, type FramingReport } from './framing-report.ts';
 import { acrOf, camera, copyAcr, profileOf, savedSettings, savedWhere, throwaway, WINDOW_MARK } from './handedit.ts';
 import { asIs } from './quiet.ts';
 import { strayText } from './exact.ts';
@@ -87,6 +87,9 @@ export interface State {
   pending?: { code: string; jpg: string; jpgSha: string; psd: string | null; psdSha: string | null; rev: number; psState: string | null; at: string; framing?: FramingReport | null;
     /** Issued in a batch while Ted was away: not told to anyone, and refused, until the comparison has been opened for him. */ held?: boolean } | null;
   delivered?: { at: string; code: string; files: Placed[]; record: string } | null;
+  /** A revision of a delivered photo (revise.ts). of: the session it was delivered from; psd: this session's copy of its master PSD (null: none was
+   *  delivered); framing: as delivered; earlier: the JPEG names already used for this photo, wherever those files are now. */
+  revision?: { of: string; deliveredAt: string; code: string; psd: string | null; framing: FramingReport | null; earlier: string[] };
   /** The large working files were cleared after a verified import (tidy.ts). */
   tidied?: { at: string; files: number; bytes: number; kept: string[] } | null;
   closed?: { at: string; outcome: 'no_edit' | 'cancelled'; reason: string } | null;
@@ -1106,6 +1109,20 @@ export class Session {
   }
 
   // ---- Delivery (pilot step 3) ----
+  /** The document still is the delivered version plus this revision's changes (not a new render after return_to_raw): Ted compares with that version. */
+  get onDelivered() { return !!this.s.revision?.psd && this.s.phase === 'photoshop' && this.s.ps?.path === this.s.revision.psd; }
+  /** The JPEG's name in Tedography: the first version not used yet. Import puts it beside the original and never overwrites, so that folder counts too. */
+  private photoName(working: string): string {
+    const used = new Set((this.s.revision?.earlier ?? []).map((n) => n.toLowerCase())), dirs = [roots().returned, ...(this.s.source ? [path.dirname(this.s.source)] : [])];
+    for (let n = 1; n < 1000; n++) { const f = names.photoJpg(working)(n); if (!used.has(f.toLowerCase()) && !dirs.some((d) => existsSync(path.join(d, f)))) return f; }
+    throw new Problem(`No free name is left for ${working}. Nothing was delivered.`);
+  }
+  /** Import takes "…_v2.jpg" before "….jpg", so a NEF's earlier version still waiting would end up as the photo's display. */
+  private noEarlierWaiting() {
+    const t = this.s.target; if (t?.kind !== 'photo' || !t.replaces) return;
+    const w = (this.s.revision?.earlier ?? []).filter((n) => existsSync(path.join(roots().returned, n)));
+    if (w.length) throw new Problem(`The earlier version ${w.join(', ')} has not been imported yet. Importing both together could leave the earlier one as this photo's display. Ask Ted to use Import Edited Files in Tedography's Edit Queue first, then continue. Nothing was delivered.`);
+  }
   private finished() {
     if (this.s.delivering) throw new Problem(`An earlier delivery from this session (code ${this.s.delivering.code}, ${this.s.delivering.at}) did not finish. ${this.s.delivering.placed.length ? `It had written, and left in place: ${this.s.delivering.placed.map((f) => `${f.role}: ${f.path}`).join('; ')}.` : 'It had written nothing.'} Nothing more is done from this session, so nothing is delivered twice. Tell Ted exactly this; Claude Code checks it.`);
     if (this.s.delivered) throw new Problem(`This session was already delivered (${this.s.delivered.at}): ${this.s.delivered.files.map((f) => path.basename(f.path)).join(', ')}. Nothing more is delivered from it.`);
@@ -1117,6 +1134,7 @@ export class Session {
     this.finished();
     const t = this.s.target;
     if (!t) throw new Problem('This session was not started from files Tedography prepared (start.ts), so it has nowhere to deliver to. Nothing was delivered.');
+    this.noEarlierWaiting();
     const { docId } = await this.currentDoc();
     const r = await this.saveAndExport();
     if (/PROBLEM|MISSING|did not pass/.test(r.report)) { this.s.pending = null; this.save(); throw new Problem(`The checks found a problem, so no approval code was issued:\n${r.report}`); }
@@ -1133,6 +1151,7 @@ export class Session {
     let fr: FramingReport | null = null, frText: string;
     try {
       fr = await framingReport({ kind: t.kind, startCrop: this.startCrop, currentCrop: readCrop(this.xml, this.orientation0), photoshopStart: this.s.ps ? this.p('before', 'photoshop-start.tif') : null, finalJpg: r.jpg });
+      if (this.onDelivered && this.s.revision!.framing) fr = sinceDelivered(this.s.revision!.framing, fr);
       frText = describeFraming(fr);
     } catch (e) { frText = `Framing: PhotoBridge could not measure the framing (${(e as Error).message}); describe the crop in your report.`; }
     const ALPHA = 'ACDEFGHJKMNPQRTUVWXY3479', code = Array.from({ length: 4 }, () => ALPHA[randomInt(ALPHA.length)]).join('');
@@ -1146,7 +1165,7 @@ export class Session {
     const t = this.s.target!, code = this.s.pending!.code;
     const where = t.kind === 'slide'
       ? `the JPEG and the master PSD into ${t.batchDir}, and your Camera Raw settings into the slide's working sidecar if it is still as SlideScan prepared it. Ted then uses Use Finished Edit as Display… → Replace in Tedography.`
-      : `the master PSD and settings into ${path.join(roots().masters, 'Digital Photos', t.working)}, then the JPEG into ${roots().returned} as ${names.photoJpg(t.working)(1)} (or the next free version). Ted then uses Import Edited Files in Tedography${t.replaces ? ', which replaces this photo\'s display and keeps the earlier one for Restore' : ''}.`;
+      : `the master PSD and settings into ${path.join(roots().masters, 'Digital Photos', t.working)}, then the JPEG into ${roots().returned} as ${this.photoName(t.working)}. Ted then uses Import Edited Files in Tedography${t.replaces ? ', which replaces this photo\'s display and keeps the earlier one for Restore' : this.s.revision ? ', which adds the revision as a photo of its own; the earlier edited version stays' : ''}.`;
     const gen = this.s.removals?.length ? `\nGENERATED CONTENT: ${this.s.removals.map((x) => `"${x.name}"`).join(', ')} removed with Adobe Generative Fill, as Ted approved. Say so in what you show Ted.` : '';
     return `${gen}\n${framingProblem ? 'Describe the crop' : 'Include the framing'} in what you show Ted, with your reason for any crop (or for leaving the framing as it is).\n\nAPPROVAL CODE: ${code}\nIn ONE message, show Ted the result (what you changed, how to flip through the comparison in Preview) and ask for ONE approval, which accepts the picture and delivers it: he repeats the code ("approve ${code}"). If you offer choices to click, make them "Approve ${code}" and "Make changes". Don't ask separately whether he likes the picture. Delivery would place ${where}\nThe code covers exactly these files: any further edit cancels it, and request_delivery then gives a new one. Call waiting_for_ted now.`;
   }
@@ -1169,6 +1188,7 @@ export class Session {
     if (this.s.rev !== p.rev) changed.push('the Camera Raw settings');
     if ((this.s.ps?.state ?? null) !== p.psState) changed.push('the Photoshop document');
     if (changed.length) { this.s.pending = null; this.save(); throw new Problem(`${changed.join(', ')} changed after the approval code was issued, so the code is cancelled and nothing was delivered. Call request_delivery for a new code.`); }
+    this.noEarlierWaiting();
     const orig = this.checkOriginals();
     if (orig.some((l) => /PROBLEM/.test(l))) throw new Problem(`Nothing was delivered: ${orig.join(' ')}`);
     const R = roots();
@@ -1197,9 +1217,9 @@ export class Session {
         mkdirSync(recDir, { recursive: true });
         if (p.psd) put(place('master PSD', p.psd, recDir, `${t.working}-PhotoBridge.psd`));
         put(placeText('Camera Raw settings', this.xml, recDir, `${t.working}.xmp`));
-        put(place('finished JPEG', p.jpg, R.returned, freeName(R.returned, names.photoJpg(t.working)))); // last: Import sees it only once the master is safe
+        put(place('finished JPEG', p.jpg, R.returned, this.photoName(t.working))); // last: Import sees it only once the master is safe
       }
-      const rec = { session: this.s.name, kind: t.kind, deliveredAt: at, approval: { code: p.code, issuedAt: p.at },
+      const rec = { session: this.s.name, kind: t.kind, ...(this.s.revision ? { revisionOf: { session: this.s.revision.of, deliveredAt: this.s.revision.deliveredAt, code: this.s.revision.code } } : {}), deliveredAt: at, approval: { code: p.code, issuedAt: p.at },
         original: { path: this.s.source, sha: this.s.sourceSha ?? this.s.startArwSha }, prepared: this.s.prepared ? { path: this.s.prepared, sha: this.s.preparedSha ?? this.s.sourceSha ?? this.s.startArwSha } : null,
         settingsRevision: { n: this.s.rev, label: this.s.revisions[this.s.rev]!.label }, framing: p.framing ?? null, files: placed, notes,
         generatedContent: (this.s.removals ?? []).map((r) => ({ what: `object removed with Adobe Generative Fill ("${r.name}")`, layer: r.layer, alternative: r.alternative, approvedBy: `code ${r.code}, ${r.keptAt}` })),
@@ -1213,7 +1233,7 @@ export class Session {
     this.s.delivered = { at, code: p.code, files: placed, record: path.join(recDir, 'record.json') }; this.s.pending = null; this.s.delivering = null; this.save();
     record('deliveries.jsonl', { session: this.s.name, event: 'delivered', code: p.code, files: placed });
     const closed = await this.closeDocument();
-    const next = t.kind === 'slide' ? 'In Tedography, select the slide and use Use Finished Edit as Display… → Replace.' : `In Tedography, open the Edit Queue and use Import Edited Files.${t.replaces ? ' It replaces the photo\'s display; the earlier one stays available in Display History.' : ''}`;
+    const next = t.kind === 'slide' ? 'In Tedography, select the slide and use Use Finished Edit as Display… → Replace.' : `In Tedography, open the Edit Queue and use Import Edited Files.${t.replaces ? ' It replaces the photo\'s display; the earlier one stays available in Display History.' : this.s.revision ? ' It adds the revision as a photo of its own; the earlier edited version stays until Ted removes it.' : ''}`;
     return `Delivered (each file checked after writing):\n${placed.map((f) => `- ${f.role}: ${f.path}`).join('\n')}${p.framing ? `\n${describeFraming(p.framing)}\nInclude this framing in your delivery report to Ted, with your reason for any crop.` : ''}${notes.length ? `\nNote: ${notes.join(' ')}` : ''}${closed ? `\n${closed.trim()}` : ''}\nNext, for Ted: ${next}`;
   }
   // ---- Several pictures in one sitting (change B) ----
@@ -1273,6 +1293,8 @@ export class Session {
         notes.push(`${r.opened ? 'Reopened' : 'Found'} its working document ${path.basename(ps.path)} in Photoshop${ps.savedSha ? ', exactly as PhotoBridge saved it' : '. PhotoBridge has no fingerprint from setting it aside, so check the preview with Ted before continuing'}. Photoshop's history starts again from here, so undo cannot go back past this point.`);
       }
     }
+    if (this.onDelivered && !existsSync(this.p('before', 'photoshop-start.tif'))) // a revision opened for the first time: the delivered version, to compare with
+      await this.exportFrom(this.s.ps!.docId, [{ path: this.p('before', 'photoshop-start.tif'), format: 'tif8' }]);
     const was = this.s.setAside; this.s.setAside = null; this.save();
     record('sessions.jsonl', { session: this.s.name, event: 'resumed', wasSetAside: !!was, phase: this.s.phase });
     return `Resumed: ${this.s.stem}, ${this.s.phase === 'raw' ? 'RAW' : 'Photoshop'} phase, settings revision ${this.s.rev} (${this.s.revisions[this.s.rev]!.label}).${was ? ` It was set aside ${was.at}${was.reason ? ` ("${was.reason}")` : ''}.` : ''} ${notes.join(' ')}${this.s.pending && !this.s.pending.held ? '' : ' No approval code is outstanding: call request_delivery when Ted is happy.'}`.trim();
@@ -1319,6 +1341,7 @@ export class Session {
     return {
       session: this.s.name, picture: this.s.stem, kind: this.s.kind ?? 'slide', phase: this.s.phase,
       state: this.s.delivered ? `delivered ${this.s.delivered.at} (code ${this.s.delivered.code}); check_import after Ted imports or replaces${this.s.tidied ? '; working files cleared' : ''}` : this.s.closed ? `closed (${this.s.closed.outcome})` : this.s.delivering ? 'INTERRUPTED DELIVERY: tell Ted; Claude Code checks it' : this.s.setAside ? `set aside ${this.s.setAside.at}: resume with start_editing` : this.s.pending ? this.s.pending.held ? 'prepared for approval; Ted has not seen it yet' : `approval code ${this.s.pending.code} outstanding` : 'editing',
+      ...(this.s.revision ? { revision_of: `the version delivered ${this.s.revision.deliveredAt} (code ${this.s.revision.code})` } : {}),
       ...(this.s.note ? { teds_note: this.s.note } : {}),
       ...(notesFor(this.s.name).length ? { notes_from_claude_code: notesFor(this.s.name).map((n) => `${n.at}: ${n.text}`) } : {}),
       raw: { revision: this.s.rev, last_change: this.s.revisions[this.s.rev]!.label, ...this.settings() },

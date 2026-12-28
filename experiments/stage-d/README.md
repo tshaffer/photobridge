@@ -13,6 +13,7 @@ The experimental service for repeating real editing sessions with ChatGPT. Instr
 | `safeguard.ts` | Safeguard tests with Photoshop busy (unattended) |
 | `safeguard-dialog.ts` | Safeguard test with a dialog open (needs Ted) |
 | `rehearse.ts` | Runs a whole session through the tools locally, only on a `rehearsal-*` session |
+| `revise.ts` | Revises a delivered photo: a new session from a copy of its master PSD (`revise-test.ts`, needs Photoshop) |
 | `tidy.ts` | Clears a session's large working files once `check_import` has verified the import |
 | `probe-sidecar.ts` | Checks that Camera Raw applies sliders added to SlideScan's minimal sidecar |
 

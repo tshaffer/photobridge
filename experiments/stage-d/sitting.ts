@@ -100,42 +100,57 @@ export function waitingItems(known = knownSessions()): Waiting[] {
   }
   return out.sort((a, b) => b.preparedAt.localeCompare(a.preparedAt));
 }
-const delivered = (w: Waiting) => w.sessions.find((k) => k.state === 'delivered');
+/** The latest version PhotoBridge delivered. */
+const delivered = (w: Waiting) => w.sessions.filter((k) => k.state === 'delivered').sort((a, b) => b.s.delivered!.at.localeCompare(a.s.delivered!.at))[0];
 const open = (w: Waiting) => w.sessions.find((k) => k.state === 'unfinished' || k.state === 'set aside' || k.state === 'interrupted delivery');
+/** A revision of the delivered version, not finished yet (revise.ts). */
+const revising = (w: Waiting) => w.sessions.find((k) => k.s.revision && k.state !== 'delivered' && k.state !== 'closed');
 
 /** list_waiting's answer. */
 export function describeWaiting(current: { name: string; stem: string; state: SessionState } | null): string {
   const known = knownSessions(), items = waitingItems(known), lines: string[] = [];
-  const ready = items.filter((w) => w.supported && !delivered(w));
+  const ready = items.filter((w) => w.supported && (!delivered(w) || revising(w)));
   const line = (w: Waiting) => { const o = open(w), c = w.sessions.filter((k) => k.state === 'closed').length;
-    return `- ${w.name} (${w.kind}, ${w.where}), ${w.kind === 'photo' ? 'exported' : 'prepared'} ${local(w.preparedAt)}${w.note ? `. Ted's note: "${w.note}"` : ''}${w.rewritten ? '. Lightroom has written its settings into the exported copy; PhotoBridge starts from the untouched original, without them' : ''}${w.beside.length ? `. Beside it in Active Edits: ${w.beside.join(', ')} (perhaps Ted's own work in progress: ask him before starting)` : ''}. ${o ? `Session ${o.name}: ${o.state}${o.s.setAside?.reason ? ` ("${o.s.setAside.reason}")` : ''}, ${o.s.phase === 'raw' ? 'RAW' : 'Photoshop'} phase.` : 'Not started.'}${c ? ` (${c} earlier session${c > 1 ? 's' : ''} closed without delivery.)` : ''}`; };
+    return `- ${w.name} (${w.kind}, ${w.where}), ${w.kind === 'photo' ? 'exported' : 'prepared'} ${local(w.preparedAt)}${w.note ? `. Ted's note: "${w.note}"` : ''}${w.rewritten ? '. Lightroom has written its settings into the exported copy; PhotoBridge starts from the untouched original, without them' : ''}${w.beside.length ? `. Beside it in Active Edits: ${w.beside.join(', ')} (perhaps Ted's own work in progress: ask him before starting)` : ''}. ${o ? `${o.s.revision ? 'Revision of the delivered version, session' : 'Session'} ${o.name}: ${o.state}${o.s.setAside?.reason ? ` ("${o.s.setAside.reason}")` : ''}, ${o.s.phase === 'raw' ? 'RAW' : 'Photoshop'} phase.` : 'Not started.'}${c ? ` (${c} earlier session${c > 1 ? 's' : ''} closed without delivery.)` : ''}`; };
   lines.push(ready.length ? `Waiting in Tedography, newest first:\n${ready.map(line).join('\n')}` : 'Nothing is waiting: no Edit Queue export or prepared slide without a PhotoBridge delivery.');
   // Sessions whose prepared file has gone (Tedography tidied it away) but which are not finished.
   const shown = new Set(ready.flatMap((w) => w.sessions.map((k) => k.name)));
   const orphans = known.filter((k) => (k.state === 'unfinished' || k.state === 'set aside' || k.state === 'interrupted delivery') && !shown.has(k.name));
   if (orphans.length) lines.push(`Unfinished sessions whose Tedography file is no longer waiting:\n${orphans.map((k) => `- ${k.name} (${k.s.stem}): ${k.state}`).join('\n')}`);
-  const done = items.filter((w) => w.supported && delivered(w)).length, unsupported = items.filter((w) => !w.supported);
-  if (done) lines.push(`Not shown: ${done} already delivered by PhotoBridge (revising a delivered picture is not supported yet).`);
+  const done = items.filter((w) => w.supported && delivered(w) && !revising(w)).length, unsupported = items.filter((w) => !w.supported);
+  if (done) lines.push(`Not shown: ${done} already delivered by PhotoBridge. When Ted asks to change a delivered photo, call start_editing with "revise" before its name, e.g. "revise IMG_1234" (photos only; revising a slide is not supported yet).`);
   if (unsupported.length) lines.push(`Can't be started:\n${unsupported.map((w) => `- ${w.where}${w.note ? ` (Ted's note: "${w.note}")` : ''}: ${w.why}.`).join('\n')}`);
   lines.push(current ? `Current session: ${current.name} (${current.stem}), ${current.state}.` : 'No current session.');
   lines.push('Start or resume one only when Ted names it or clearly indicates it; if unsure which he means, ask him.');
   return lines.join('\n');
 }
 
-/** start_editing's choice: the one waiting item (or unfinished session) the name means. Refuses, listing them, if several match. */
-export function resolve(name: string): { item: Waiting | null; resume: Known | null } {
+/** start_editing's choice: the one waiting item (or unfinished session) the name means. Refuses, listing them, if several match.
+ *  "revise IMG_1234" means the delivered version of a photo. It is part of the name, not a parameter of its own, because ChatGPT
+ *  often keeps a connector's old parameters. */
+export function resolve(asked: string): { item: Waiting | null; resume: Known | null; revise?: Known } {
+  const again = /^\s*revise\s+(?=\S)/i, revise = again.test(asked), name = asked.replace(again, '');
   const want = name.trim().toLowerCase().replace(/\.(heic|heif|arw|nef|jpe?g|tiff?)$/, '');
   const known = knownSessions(), items = waitingItems(known);
   const matches = items.filter((w) => [w.name, path.basename(w.file, path.extname(w.file)), `${path.basename(path.dirname(path.dirname(w.file)))}/${w.name}`].some((n) => n.toLowerCase() === want));
   const sessions = known.filter((k) => (k.state === 'unfinished' || k.state === 'set aside' || k.state === 'interrupted delivery') && !matches.some((m) => m.sessions.includes(k)) && [k.name, k.s.stem, k.s.stem.replace(/__tdg[0-9a-f]+$/, '')].some((n) => n.toLowerCase() === want));
   const all = matches.length + sessions.length;
+  if (!all && known.some((k) => k.state === 'delivered' && k.s.kind === 'photo' && [k.name, k.s.stem, k.s.stem.replace(/__tdg[0-9a-f]+$/, '')].some((n) => n.toLowerCase() === want)))
+    throw new Problem(`${name} was delivered by PhotoBridge, but its export is no longer in Active Edits. To revise it, Ted exports it again from the Edit Queue; then call start_editing with "revise ${name.trim()}". Nothing was started.`);
   if (!all) throw new Problem(`Nothing waiting matches "${name}". Call list_waiting to see what Ted has exported or prepared; ask Ted if it is not there (he may need to export it from the Edit Queue, or use Prepare RAW for Lightroom).`);
   if (all > 1) throw new Problem(`"${name}" matches more than one: ${[...matches.map((m) => `${m.name} (${m.kind}, ${m.where})`), ...sessions.map((k) => `session ${k.name}`)].join('; ')}. Ask Ted which he means; for a slide give the batch too ("T005/DSC03187"). Nothing was started.`);
   if (sessions[0]) return { item: null, resume: sessions[0] };
   const item = matches[0]!;
   if (!item.supported) throw new Problem(`${item.where} can't be edited with PhotoBridge: ${item.why}. Nothing was started.`);
   const d = delivered(item);
-  if (d) throw new Problem(`${item.name} was already delivered by PhotoBridge (session ${d.name}, ${d.s.delivered!.at}, code ${d.s.delivered!.code}). Revising a delivered picture is not supported yet. Nothing was started.`);
+  if (d) {
+    const r = revising(item), was = `${item.name} was already delivered by PhotoBridge (session ${d.name}, ${d.s.delivered!.at}, code ${d.s.delivered!.code}).`;
+    if (r) return { item, resume: r };
+    if (item.kind === 'slide') throw new Problem(`${was} Revising a delivered slide is not supported yet. Nothing was started.`);
+    if (!revise) throw new Problem(`${was} Nothing was started. If Ted wants to change the delivered version, call start_editing again with the name "revise ${path.basename(item.file, path.extname(item.file))}": it continues from the delivered master PSD, layers included, and is delivered as a new version. If he hasn't said so, ask him.`);
+    return { item, resume: null, revise: d };
+  }
+  if (revise && !open(item)) throw new Problem(`PhotoBridge has not delivered ${item.name}, so there is nothing to revise. To edit it from the original, call start_editing with "${item.name}". Nothing was started.`);
   return { item, resume: open(item) ?? null };
 }
 
@@ -146,13 +161,13 @@ export function newSessionName(item: Waiting): string {
   return `${base}-${t.getFullYear()}${p(t.getMonth() + 1)}${p(t.getDate())}-${p(t.getHours())}${p(t.getMinutes())}${p(t.getSeconds())}`;
 }
 /** Starts a session with start.ts, exactly as Claude Code did in the pilot (every check it makes). Returns its output, or throws with its reason. */
-export function startSession(item: Waiting, name: string): Promise<string> {
-  // An existing PhotoBridge delivery file for this picture, even one made outside these sessions, stops it too.
+export function startSession(item: Waiting, name: string, revision = false): Promise<string> {
+  // An existing PhotoBridge delivery file for this picture, even one made outside these sessions, stops it too (a revision of it excepted).
   const R = roots();
   if (item.kind === 'slide') { const dir = path.dirname(path.dirname(item.file)), taken = readdirSync(dir).filter((n) => n.toLowerCase().startsWith(`${item.name.toLowerCase()}-photobridge`));
     if (taken.length) return Promise.reject(new Problem(`${item.name} already has PhotoBridge files in ${dir} (${taken.join(', ')}). Revising a delivered slide is not supported yet. Nothing was started.`)); }
   else { const w = path.basename(item.file, path.extname(item.file)), first = names.photoJpg(w)(1);
-    if (existsSync(path.join(R.returned, first))) return Promise.reject(new Problem(`${first} is already waiting in ${R.returned} for Import Edited Files. Nothing was started.`)); }
+    if (!revision && existsSync(path.join(R.returned, first))) return Promise.reject(new Problem(`${first} is already waiting in ${R.returned} for Import Edited Files. Nothing was started.`)); }
   return new Promise((res, rej) => execFile('npx', ['tsx', path.join(import.meta.dirname, 'start.ts'), name, item.kind, item.file], { cwd: import.meta.dirname, timeout: 180000, maxBuffer: 1 << 22 },
     (e, out, err) => e ? rej(new Problem(`${(err || out || (e as Error).message).trim().replace(/^Not started: /m, '').slice(0, 600)} Nothing was started.`)) : res(out.trim())));
 }

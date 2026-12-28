@@ -1308,3 +1308,17 @@ Each picture left about 500 MB in `~/PhotoBridgeTrials/stage-d`; the Mac was dow
 - `check_import` is no longer marked read-only for ChatGPT, since it deletes PhotoBridge's own files.
 
 **Tests:** `sitting-test.ts` 66/66 (without Photoshop), `selfcheck-test.ts` 23/23, `delivery-test.ts` 36/36, `preview-test.ts` 10/10. The metadata check, read-only, passes for all 53 real deliveries, 51 of them already cleared. Not run: the tests that need Photoshop, and a live picture.
+
+## Revising delivered photos (28 December 2026, Ted's request)
+
+Ted wanted his shadow removed from IMG_6303 after it was delivered, and PhotoBridge refused: a delivered picture could not be revised. Now "revise IMG_6303" works for digital photos (`revise.ts`).
+
+- **A revision is a session of its own.** `start.ts` makes it with every usual check, then the delivered settings and a copy of the master PSD are put into it. The delivered files and the earlier session are only read. A photo delivered without a Photoshop phase starts in the RAW phase with its delivered settings.
+- **It must be asked for.** "Edit IMG_6303" is still refused, and the refusal tells ChatGPT how to revise. "revise" is part of the name given to `start_editing`, not a new parameter, because ChatGPT's connector refresh is unreliable.
+- **Compared with the delivered version** at approval, unless Ted returns to the RAW phase. Framing is still counted from the original. Earlier generated content stays in the record, which also names the version revised.
+- **Names:** delivery looked for a free name only in Exported TIFFs, which is empty again after an import, so a second delivery would have reused v1's name and Tedography would have refused it. It now also looks beside the original and at earlier deliveries.
+- **NEF:** Import takes `…_v2.jpg` before `….jpg`, so an earlier version still waiting would have ended up as the display. The revision is not delivered until that one is imported.
+- **A master PSD Ted changed himself** is used as it now is, and ChatGPT says so.
+- **Not covered:** slides. Their delivered settings are in SlideScan's working sidecar, which `setup.ts` then refuses.
+
+**Tests:** `revise-test.ts` 48/48, in Photoshop, with a JPEG and a HEIC, including an object removal with a stand-in for Adobe's server. Existing tests: `sitting` 93/93 (with Photoshop), `delivery-ps` 20/20 photo and 20/20 slide, `nef` 106/106, `flat` 107/107, `batch` 55/55, `delivery` 36/36, `failure` 22/22, `rewritten` 50/50, `selfcheck` 23/23, `signin` 29/29, `tone` 14/14, `pv-regression` 15/15 (without Photoshop). `verify-test.ts` stops at a session that no longer exists (`dsc02703-d1`); without that line, 24/24. Not tested: a real NEF revision from start to import, a real Generative Fill upload in a revision, and a live picture through ChatGPT.
