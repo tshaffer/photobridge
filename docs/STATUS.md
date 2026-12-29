@@ -1322,3 +1322,23 @@ Ted wanted his shadow removed from IMG_6303 after it was delivered, and PhotoBri
 - **Not covered:** slides. Their delivered settings are in SlideScan's working sidecar, which `setup.ts` then refuses.
 
 **Tests:** `revise-test.ts` 48/48, in Photoshop, with a JPEG and a HEIC, including an object removal with a stand-in for Adobe's server. Existing tests: `sitting` 93/93 (with Photoshop), `delivery-ps` 20/20 photo and 20/20 slide, `nef` 106/106, `flat` 107/107, `batch` 55/55, `delivery` 36/36, `failure` 22/22, `rewritten` 50/50, `selfcheck` 23/23, `signin` 29/29, `tone` 14/14, `pv-regression` 15/15 (without Photoshop). `verify-test.ts` stops at a session that no longer exists (`dsc02703-d1`); without that line, 24/24. Not tested: a real NEF revision from start to import, a real Generative Fill upload in a revision, and a live picture through ChatGPT.
+
+## Starting from any saved version (29 December 2026, Ted's request)
+
+A Nikon photo can be edited from any version in Tedography's Display History, not only from its latest PhotoBridge delivery. Tedography's **Prepare for PhotoBridge** exports the NEF as usual and gives Ted the request to copy (`version.ts`):
+
+- **`<name>-original`:** again from the untouched NEF, although the photo has been delivered.
+- **`<name>-version-<8 hex>`:** from that version, named by the start of its JPEG's SHA-256. If PhotoBridge delivered it, this is a revision (`revise.ts`) of that delivery, the latest or not. Any other version (an old edit, one made by hand, a rotation) is a finished JPEG and goes the JPEG route (`flat.ts`).
+
+As with "revise", the choice is part of the name, because ChatGPT's connector refresh is unreliable. A name that doesn't match anything is refused, never guessed.
+
+- **The photo stays the same one.** The NEF is the original that is re-checked, gives the metadata (date, camera, ISO, lens) and names the delivery; Import replaces the display. Only the picture comes from the JPEG. `state.startedFrom` records it, and so does `record.json`.
+- **The version is read from the library** (`.tedography-display`), checked against the fingerprint in its name, never written, and re-checked before delivery. No copy of it goes into Active Edits.
+- **One unfinished edit per photo.** The same name resumes it. Another starting point is refused, and Ted decides.
+- **Waiting edits:** nothing is delivered while any finished JPEG of the photo, PhotoBridge's or made by hand, still waits in Exported TIFFs. This now also applies to revisions of NEFs.
+- **Revising an edit that began from a JPEG** starts from that JPEG again, so `return_to_raw` doesn't put its settings on the NEF.
+- **Tedography's own `-version-….jpg` copies** in Active Edits (Edit This Version, for work by hand) are no longer reported as Ted's work in progress, nor protected.
+- **Not covered:** slides, photos without a NEF, and batches.
+- **A running service must be restarted.**
+
+**Tests:** `version-test.ts` 53/53 (37 without Photoshop), with three edits of one NEF through to a verified import: from a finished JPEG, from the untouched NEF, and from a PhotoBridge version that is not the latest. Existing tests: `revise` 48/48, `nef` 106/106, `flat` 107/107, `sitting` 93/93 (with Photoshop), `delivery-ps` 20/20 photo and 20/20 slide, `handedit` 154/154, `batch` 55/55, `delivery` 36/36, `rewritten` 50/50, `failure` 22/22, `selfcheck` 23/23, `signin` 29/29, `tone` 14/14, `pv-regression` 15/15 (without Photoshop), and `verify` 24/24 without its missing session. Not tested: a real photo through Tedography's own Import and ChatGPT.

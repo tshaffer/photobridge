@@ -19,7 +19,7 @@ import { describeFraming, framingReport, sinceDelivered, type FramingReport } fr
 import { acrOf, camera, copyAcr, profileOf, savedSettings, savedWhere, throwaway, WINDOW_MARK } from './handedit.ts';
 import { asIs } from './quiet.ts';
 import { strayText } from './exact.ts';
-import { freeName, names, place, placeText, replaceIfUnchanged, roots, type Placed } from './delivery.ts';
+import { freeName, names, place, placeText, replaceIfUnchanged, roots, type Placed, waitingReturns } from './delivery.ts';
 
 export class Problem extends Error {}
 export const sha = (p: string) => createHash('sha256').update(readFileSync(p)).digest('hex');
@@ -82,6 +82,10 @@ export interface State {
   /** NEF: the JPEG Tedography had when the session started, which the edit will replace. Shown to ChatGPT, never written. */
   libraryJpeg?: string;
   target?: { kind: 'slide'; batchDir: string; workXmp: string; workXmpSha: string } | { kind: 'photo'; working: string; preparedName?: string; assetId?: string; /** NEF: Import replaces the photo's display instead of adding a second photo */ replaces?: boolean };
+  /** A NEF photo started from a version Ted chose in Tedography's Display History, or again from the untouched NEF (sitting.ts, chosenStart).
+   *  sha: the version's; display: Tedography's file of it, only read; nef: this session's copy of the NEF, for the metadata.
+   *  earlier: the JPEG names already used for this photo. exact is then the version, while source and sourceSha stay the NEF's. */
+  startedFrom?: { kind: 'original'; earlier: string[] } | { kind: 'version'; sha: string; display: string; nef: string; earlier: string[] };
   /** A delivery in progress: what has been written so far. Left in place if delivery fails or the process dies, so a retry is refused. */
   delivering?: { code: string; at: string; placed: Placed[] } | null;
   pending?: { code: string; jpg: string; jpgSha: string; psd: string | null; psdSha: string | null; rev: number; psState: string | null; at: string; framing?: FramingReport | null;
@@ -247,7 +251,7 @@ export class Session {
     return photo && name === 'tint' ? { ...sl, key: 'IncrementalTint', min: -100, max: 100 } : sl;
   }
   /** The file whose metadata the finished JPEG gets: the session's exact copy of the original, or, once the working files are cleared, the original itself (checkOriginals says whether it is unchanged). */
-  get metaSource() { const own = this.s.exact ?? this.s.arw; return this.s.delivered && this.s.source && !existsSync(own) ? this.s.source : own; }
+  get metaSource() { const f = this.s.startedFrom, own = f?.kind === 'version' ? f.nef : this.s.exact ?? this.s.arw; return this.s.delivered && this.s.source && !existsSync(own) ? this.s.source : own; }
   get xml() { return this.s.revisions[this.s.rev]!.xml; }
   p(...parts: string[]) { return path.join(this.s.dir, ...parts); }
 
@@ -1034,7 +1038,7 @@ export class Session {
     return { jpg, psd, report: await this.verify(jpg, psd) };
   }
   /** ISO and lens of a NEF whose standard fields lack them: older Nikons keep these only in their private data. */
-  private get nikon() { return /\.nef$/i.test(this.s.arw) ? nikonTags(this.metaSource) : null; }
+  private get nikon() { return /\.nef$/i.test(this.metaSource) ? nikonTags(this.metaSource) : null; }
   /** Capture date, time zone, location and camera into the exported JPEG, for photos and slides alike (agreed for the pilot, 2026-12-20).
    *  A slide's dates are the scanning camera's clock and are copied unchanged; Tedography keeps the slide's real date itself.
    *  Pixels are already turned upright, so the JPEG's orientation is set to normal. The source copy is only read. */
@@ -1061,7 +1065,7 @@ export class Session {
     lines.push(bad.length ? `PROBLEM: metadata differs from the original: ${bad.join('; ')}` : `Metadata: ${present.length} tags match the original (${dates.join(', ') || 'no date or location in the original'}).`);
     if (slide && dates.some((t) => /Date/.test(t))) lines.push(`Slide dates: copied unchanged from the scan file. They are the scanning camera's clock (about 259 days slow), not the scan date or the slide's own date; Tedography keeps the slide's date separately.`);
     const d = displayedSize(readCrop(this.xml, this.orientation0)), portrait = d.height > d.width, jp = out.ImageHeight > out.ImageWidth;
-    const o = out.Orientation ?? 1, o0 = src.Orientation ?? 1;
+    const o = out.Orientation ?? 1, o0 = this.s.startedFrom?.kind === 'version' ? this.orientation0 : src.Orientation ?? 1;
     lines.push(o === 1 && portrait === jp ? `Orientation: upright once (${portrait ? 'portrait' : 'landscape'}, orientation tag ${out.Orientation ?? 'absent'}${o0 !== 1 ? `; the original's tag ${o0} was applied to the pixels and set to 1, as intended` : ''}).` : `PROBLEM: orientation: the JPEG is ${jp ? 'portrait' : 'landscape'} with orientation tag ${o}; expected ${portrait ? 'portrait' : 'landscape'} with tag 1 or none.`);
     return lines;
   }
@@ -1085,7 +1089,8 @@ export class Session {
   async verify(jpg?: string | null, psd?: string | null): Promise<string> {
     const lines: string[] = [];
     lines.push(sha(this.s.arw) === this.s.startArwSha ? `Source copy (${path.basename(this.s.arw)}): unchanged (SHA-256 matches the start).` : `PROBLEM: the source copy (${path.basename(this.s.arw)}) changed.`);
-    if (this.s.exact) lines.push(existsSync(this.s.exact) && sha(this.s.exact) === this.s.sourceSha ? `Exact copy of the original (${path.basename(this.s.exact)}): unchanged.` : `PROBLEM: the session's exact copy of the original (${path.basename(this.s.exact)}) changed or is missing.`);
+    const from = this.s.startedFrom?.kind === 'version' ? this.s.startedFrom : null, what = from ? 'version Ted chose' : 'original';
+    if (this.s.exact) lines.push(existsSync(this.s.exact) && sha(this.s.exact) === (from?.sha ?? this.s.sourceSha) ? `Exact copy of the ${what} (${path.basename(this.s.exact)}): unchanged.` : `PROBLEM: the session's exact copy of the ${what} (${path.basename(this.s.exact)}) changed or is missing.`);
     lines.push(...this.checkOriginals());
     if (this.s.stem.toUpperCase() === 'DSC02703') { // Stage C's reference list: Ted's finished DSC02703 (Hand Edits/T002) and the Stage C originals
       const orig = path.join(process.env.HOME!, 'PhotoBridgeTrials/stage-c/log/originals.sha256');
@@ -1113,14 +1118,14 @@ export class Session {
   get onDelivered() { return !!this.s.revision?.psd && this.s.phase === 'photoshop' && this.s.ps?.path === this.s.revision.psd; }
   /** The JPEG's name in Tedography: the first version not used yet. Import puts it beside the original and never overwrites, so that folder counts too. */
   private photoName(working: string): string {
-    const used = new Set((this.s.revision?.earlier ?? []).map((n) => n.toLowerCase())), dirs = [roots().returned, ...(this.s.source ? [path.dirname(this.s.source)] : [])];
+    const used = new Set([...(this.s.revision?.earlier ?? []), ...(this.s.startedFrom?.earlier ?? [])].map((n) => n.toLowerCase())), dirs = [roots().returned, ...(this.s.source ? [path.dirname(this.s.source)] : [])];
     for (let n = 1; n < 1000; n++) { const f = names.photoJpg(working)(n); if (!used.has(f.toLowerCase()) && !dirs.some((d) => existsSync(path.join(d, f)))) return f; }
     throw new Problem(`No free name is left for ${working}. Nothing was delivered.`);
   }
   /** Import takes "…_v2.jpg" before "….jpg", so a NEF's earlier version still waiting would end up as the photo's display. */
   private noEarlierWaiting() {
     const t = this.s.target; if (t?.kind !== 'photo' || !t.replaces) return;
-    const w = (this.s.revision?.earlier ?? []).filter((n) => existsSync(path.join(roots().returned, n)));
+    const w = this.s.revision || this.s.startedFrom ? waitingReturns(t.working) : [];
     if (w.length) throw new Problem(`The earlier version ${w.join(', ')} has not been imported yet. Importing both together could leave the earlier one as this photo's display. Ask Ted to use Import Edited Files in Tedography's Edit Queue first, then continue. Nothing was delivered.`);
   }
   private finished() {
@@ -1219,7 +1224,7 @@ export class Session {
         put(placeText('Camera Raw settings', this.xml, recDir, `${t.working}.xmp`));
         put(place('finished JPEG', p.jpg, R.returned, this.photoName(t.working))); // last: Import sees it only once the master is safe
       }
-      const rec = { session: this.s.name, kind: t.kind, ...(this.s.revision ? { revisionOf: { session: this.s.revision.of, deliveredAt: this.s.revision.deliveredAt, code: this.s.revision.code } } : {}), deliveredAt: at, approval: { code: p.code, issuedAt: p.at },
+      const rec = { session: this.s.name, kind: t.kind, ...(this.s.startedFrom ? { startedFrom: this.s.startedFrom.kind === 'version' ? { version: this.s.startedFrom.display, sha: this.s.startedFrom.sha } : 'the untouched original' } : {}), ...(this.s.revision ? { revisionOf: { session: this.s.revision.of, deliveredAt: this.s.revision.deliveredAt, code: this.s.revision.code } } : {}), deliveredAt: at, approval: { code: p.code, issuedAt: p.at },
         original: { path: this.s.source, sha: this.s.sourceSha ?? this.s.startArwSha }, prepared: this.s.prepared ? { path: this.s.prepared, sha: this.s.preparedSha ?? this.s.sourceSha ?? this.s.startArwSha } : null,
         settingsRevision: { n: this.s.rev, label: this.s.revisions[this.s.rev]!.label }, framing: p.framing ?? null, files: placed, notes,
         generatedContent: (this.s.removals ?? []).map((r) => ({ what: `object removed with Adobe Generative Fill ("${r.name}")`, layer: r.layer, alternative: r.alternative, approvedBy: `code ${r.code}, ${r.keptAt}` })),
@@ -1341,6 +1346,7 @@ export class Session {
     return {
       session: this.s.name, picture: this.s.stem, kind: this.s.kind ?? 'slide', phase: this.s.phase,
       state: this.s.delivered ? `delivered ${this.s.delivered.at} (code ${this.s.delivered.code}); check_import after Ted imports or replaces${this.s.tidied ? '; working files cleared' : ''}` : this.s.closed ? `closed (${this.s.closed.outcome})` : this.s.delivering ? 'INTERRUPTED DELIVERY: tell Ted; Claude Code checks it' : this.s.setAside ? `set aside ${this.s.setAside.at}: resume with start_editing` : this.s.pending ? this.s.pending.held ? 'prepared for approval; Ted has not seen it yet' : `approval code ${this.s.pending.code} outstanding` : 'editing',
+      ...(this.s.startedFrom ? { started_from: this.s.startedFrom.kind === 'version' ? `an earlier version Ted chose (${path.basename(this.s.startedFrom.display)}), not the NEF` : 'the untouched NEF, again' } : {}),
       ...(this.s.revision ? { revision_of: `the version delivered ${this.s.revision.deliveredAt} (code ${this.s.revision.code})` } : {}),
       ...(this.s.note ? { teds_note: this.s.note } : {}),
       ...(notesFor(this.s.name).length ? { notes_from_claude_code: notesFor(this.s.name).map((n) => `${n.at}: ${n.text}`) } : {}),

@@ -5,11 +5,12 @@
 // Slides are not covered: their settings are delivered into SlideScan's working sidecar, which start.ts then no longer accepts.
 import { chmodSync, copyFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { roots } from './delivery.ts';
+import { roots, waitingReturns } from './delivery.ts';
 import { REMOVED } from './generative.ts';
 import { Problem, Session, sha, type State } from './session.ts';
 import { knownSessions, startSession, type Known, type Waiting } from './sitting.ts';
 import { TRIALS } from './store.ts';
+import type { Start } from './version.ts';
 
 const NOTHING = 'Nothing was started.';
 interface Rec { framing?: NonNullable<State['revision']>['framing']; generatedContent?: Array<{ layer: string; alternative: number; approvedBy: string }> }
@@ -31,7 +32,8 @@ export async function startRevision(item: Waiting, name: string, from: Known): P
   const v = delivered(from), dir = path.join(TRIALS, name), activeFile = path.join(TRIALS, 'active.json'), active = existsSync(activeFile) ? readFileSync(activeFile, 'utf-8') : null;
   const same = knownSessions().filter((k) => k.s.delivered && k.s.source === from.s.source); // every version of this photo so far
   const jpgs = same.flatMap((k) => k.s.delivered!.files.filter((f) => f.role === 'finished JPEG')), earlier = [...new Set(jpgs.map((f) => path.basename(f.path)))];
-  await startSession(item, name, true);
+  const vf = from.s.startedFrom?.kind === 'version' ? from.s.startedFrom : null; // that edit began from a finished JPEG: so does its revision
+  await startSession(item, name, true, vf ? { kind: 'version', sha: vf.sha } : undefined);
   const file = path.join(dir, 'state.json');
   try {
     const s = JSON.parse(readFileSync(file, 'utf-8')) as State, p = from.s, at = new Date().toISOString();
@@ -63,11 +65,21 @@ export async function startRevision(item: Waiting, name: string, from: Known): P
   }
   if (v.psd) try { await new Session(file).resume(); }
   catch (e) { (e as Error).message += ` The revision (session ${name}) is prepared but not open: call start_editing for it again once this is solved.`; throw e; }
-  const waiting = earlier.filter((n) => existsSync(path.join(roots().returned, n))), nef = !!from.s.target && from.s.target.kind === 'photo' && !!from.s.target.replaces;
+  const nef = !!from.s.target && from.s.target.kind === 'photo' && !!from.s.target.replaces, waiting = nef ? waitingReturns(path.basename(item.file, path.extname(item.file))) : earlier.filter((n) => existsSync(path.join(roots().returned, n)));
   return [`Revising ${item.name}: this starts from the version delivered ${v.d.at} (code ${v.d.code}), not from the unedited original. The delivered files are kept as they are.`,
     v.psd ? 'A copy of its master PSD is open in Photoshop, with its layers and masks, so go straight on with Photoshop edits. Camera Raw settings and crop are already in it: changing them means return_to_raw, which leaves the Photoshop work behind. Undo cannot go back past the delivered version.'
       : 'It was delivered without a Photoshop phase, so it starts in the RAW phase with the delivered settings; start_photoshop_editing works as usual.',
     ...(v.psd && v.psd.sha !== v.deliveredPsdSha ? ['The master PSD has changed since PhotoBridge delivered it, most likely because Ted worked on it himself. This revision starts from it as it is NOW: check the preview with him.'] : []),
     ...(waiting.length ? [`TELL TED: ${waiting.join(', ')} is still waiting in Exported TIFFs, not imported. ${nef ? 'He must use Import Edited Files for it before this revision can be delivered, because Tedography could otherwise import the two in the wrong order.' : 'If he imports it, the library gets both versions. If he wants only the revision, he can move that file to the Trash himself.'}`] : []),
     'Change only what Ted asked for.'].join('\n');
+}
+
+/** Starts a NEF photo from the untouched original again, or from a finished version PhotoBridge has no master for. */
+export async function startChosen(item: Waiting, name: string, start: Start): Promise<string> {
+  const out = await startSession(item, name, false, start), waiting = waitingReturns(path.basename(item.file, path.extname(item.file)));
+  return [out, start.kind === 'version'
+    ? `Ted chose this version of ${item.name} in Tedography's Display History. It is a FINISHED JPEG, not the NEF: its earlier adjustments and crop are part of it, blown highlights and blocked shadows hold no more detail, so correct gently. "The start" and "the original" in comparisons and framing reports mean this version. The NEF and the version are kept as they are.`
+    : `This starts from the untouched RAW file of ${item.name}, without any earlier edit. Every earlier version is kept.`,
+    'The result is delivered as a new version of the same photo.',
+    ...(waiting.length ? [`TELL TED: ${waiting.join(', ')} is still waiting in Exported TIFFs, not imported. He must use Import Edited Files for it before this edit can be delivered, because Tedography could otherwise import the two in the wrong order.`] : [])].join('\n');
 }

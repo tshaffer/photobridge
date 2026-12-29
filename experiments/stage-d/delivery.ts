@@ -79,6 +79,9 @@ export function freeName(dir: string, name: (n: number) => string): string {
   for (let n = 1; n < 1000; n++) { const f = name(n); if (!existsSync(path.join(dir, f))) return f; }
   throw new Error(`no free name in ${dir}`);
 }
+/** Finished JPEGs of a photo still waiting in Exported TIFFs, whoever made them: Import would take them for the same photo. */
+export const waitingReturns = (working: string): string[] => { const d = roots().returned, w = working.toLowerCase();
+  return existsSync(d) ? readdirSync(d).filter((n) => { const l = n.toLowerCase(); return l.startsWith(w) && !/[a-z0-9]/.test(l.charAt(w.length)) && /_edited.*\.jpe?g$/.test(l.slice(w.length)); }).sort() : []; };
 /** Delivery names. Slides: <slide>-PhotoBridge-v1.jpg and <slide>-PhotoBridge.psd (then -v2…).
  *  Photos: <working name>_edited_photobridge.jpg (then _v2…); the Edit Queue matches it to the photo by the part before "_edited". */
 export const names = {
