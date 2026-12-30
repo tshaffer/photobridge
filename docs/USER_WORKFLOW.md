@@ -2,18 +2,18 @@
 
 With PhotoBridge, ChatGPT edits a slide or photo in Photoshop on your Mac while you review and approve. Your originals are never changed, and nothing reaches Tedography until you approve it and import it.
 
-Up to date as of 25 December 2026.
+Up to date as of 30 December 2026.
 
 ## At a glance
 
 | | Digital photo (HEIC or Nikon NEF) | Slide |
 |---|---|---|
-| **1. Prepare in Tedography** | **Add to Edit Queue**, then **Export** in the Edit Queue | **Prepare for PhotoBridge** |
-| **2. Tell ChatGPT** | "Edit IMG_1234" | "Edit DSC01234" |
+| **1. Prepare in Tedography** | **Edit with ChatGPT** | **Edit with ChatGPT** or **Prepare for PhotoBridge** |
+| **2. Paste into ChatGPT** | "Edit IMG_1234" (already copied) | "Edit DSC01234" (already copied if you used **Edit with ChatGPT**) |
 | **3. Review along the way** | Nothing | Color and crop, then DustMagic |
 | **4. Approve the final edit** | "approve" and the code | "approve" and the code |
-| **5. Finish in Tedography** | **Import Edited Files** in the Edit Queue | **Use Finished Edit as Display…**, then **Replace** |
-| **6. Tell ChatGPT** | "Imported" | "Replaced" |
+| **5. Finish in Tedography** | Nothing: it's imported by itself | **Use Finished Edit as Display…**, then **Replace** |
+| **6. Tell ChatGPT** | Nothing: ChatGPT checks it | "Replaced" |
 
 ## Starting
 
@@ -26,12 +26,14 @@ The first time you open the app, or after it has been updated, macOS may ask whe
 
 ## Editing a digital photo
 
-1. In Tedography, select the photo and click **Add to Edit Queue**. You can add a note, such as "faces too dark"; ChatGPT reads it.
-2. In the **Edit Queue**, click **Export**.
-3. In ChatGPT, say "Edit IMG_1234".
-4. Review the finished picture in Preview (see below). ChatGPT gives you a code with it. Reply "approve" and the code to accept and deliver it, or ask for changes.
-5. In the **Edit Queue**, click **Import Edited Files**. The edit of a HEIC, JPEG or TIFF becomes a new photo beside the original. A Nikon edit replaces the photo's display (see below).
-6. Tell ChatGPT "Imported". PhotoBridge checks everything, and ChatGPT tells you the result.
+1. In Tedography, select the photo and click **Edit with ChatGPT**. It exports the photo and copies the request.
+2. Paste the request into ChatGPT ("Edit IMG_1234"). You can add what you want changed.
+3. Review the finished picture in Preview (see below). ChatGPT gives you a code with it. Reply "approve" and the code to accept and deliver it, or ask for changes.
+4. Tedography imports the approved picture by itself, and ChatGPT checks it and tells you the result. The edit of a HEIC, JPEG or TIFF becomes a new photo beside the original. A Nikon edit replaces the photo's display (see below).
+
+**To edit later:** click **Add to Edit Queue** instead, with a note if you like. When you're ready, check the photos in the **Edit Queue** and click **Edit with ChatGPT** there. Photos can wait there as long as you want.
+
+Tedography must be running for the import. If it isn't, or something isn't right, ChatGPT says so, and you can use **Import Edited Files** in the Edit Queue.
 
 HEIC, JPEG, TIFF and Nikon RAW (NEF) photos work.
 
@@ -106,8 +108,8 @@ ChatGPT prepares all the pictures while you're away. Then you complete them with
 **Start it**
 1. Prepare the pictures in Tedography:
    - **Slides:** select them all and click **Prepare … Slides for PhotoBridge**. When it's done, click **Copy for ChatGPT**.
-   - **Photos:** add them to the Edit Queue and click **Export**.
-2. Open PhotoBridge and paste the request into ChatGPT: "Edit these slides as a batch: T001/DSC02595, T001/DSC02596". For photos, name them the same way, or say "Edit everything that's waiting as a batch".
+   - **Photos:** select them all and click **Edit with ChatGPT**. The request is copied, for exactly these photos.
+2. Open PhotoBridge and paste the request into ChatGPT: "Edit these slides as a batch: T001/DSC02595, T001/DSC02596". If you ask for everything that's waiting, that means every exported photo, also ones from months ago; ChatGPT tells you how many there are and asks first.
 3. **Slides: stay for the first one.** ChatGPT shows you its color and crop. Say what you'd change, such as "keep the violet cast". It uses that for the others too.
 4. Leave. ChatGPT does the color and crop on the other slides, and edits any photos completely. Nothing opens on your screen. It tells you when they're all ready.
 
@@ -121,7 +123,7 @@ Say "I'm ready". ChatGPT takes the pictures in your order and completes each one
 5. In Tedography, choose **Use Finished Edit as Display…**, then **Replace**. Tell ChatGPT "Replaced".
 6. ChatGPT checks it and opens the next slide.
 
-A photo is already finished, so it starts at step 4. In step 5, use **Import Edited Files** in the Edit Queue instead.
+A photo is already finished, so it starts at step 4. Steps 5 and 6 need nothing from you: it's imported and checked by itself, and the next picture opens.
 
 **Good to know**
 - **Nothing is delivered without you.** Each picture needs its own code, and ChatGPT gets the code only when the picture is on your screen.
@@ -208,7 +210,7 @@ Tell ChatGPT "Revise IMG_1234" and what to change, such as "Revise IMG_6303: rem
 
 - The edit goes on from the finished version, with its Photoshop layers, not from the original. Only a copy is opened: the finished version stays as it is.
 - The comparison in Preview shows the version you had and the new one.
-- You approve it with a code and use **Import Edited Files**, as usual.
+- You approve it with a code, and it's imported by itself, as usual.
 - **HEIC, JPEG and TIFF photos:** the revision is another photo (`…_v2`) beside the original. Delete the earlier edited copy if you no longer want it.
 - **Nikon photos:** the revision replaces the display, and the earlier one stays in **Display History**. Import the earlier version first if it's still waiting: PhotoBridge asks for this.
 - If you changed the Photoshop file yourself since, the revision includes your changes.
@@ -231,7 +233,7 @@ Quit with the app rather than by closing the iTerm window.
 | ChatGPT asks you to sign in again | Normal after 4 hours or a restart. Your picture isn't affected |
 | "Sign-in is locked" | There were five wrong passphrases. Click PhotoBridge in the Dock and choose **Restart Service** |
 | "Nothing waiting matches…" | Export or prepare the picture in Tedography first |
-| The import check says **not imported yet** | Finish the import or Replace in Tedography, then tell ChatGPT again |
+| The import check says **not imported yet** | **Photo:** check that Tedography is running, and look in the Edit Queue for the reason. **Slide:** finish Replace. Then tell ChatGPT again |
 | The import check says **failed** or **ambiguous** | Don't delete anything. Ask ChatGPT for the details and give them to Claude Code |
 | DustMagic crashed | Your picture is safe. Ask ChatGPT to open DustMagic again |
 | ChatGPT says a layer is hidden in Photoshop | Turn the layer back on, then tell ChatGPT |

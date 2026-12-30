@@ -6,6 +6,7 @@ import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readdir
 import path from 'node:path';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 const HOME = process.env.HOME!, REAL = path.join(HOME, 'PhotoBridgeTrials/stage-d'), BASE = path.join(HOME, 'PhotoBridgeTrials/revise-tests');
+process.env.PB_IMPORT_WAIT_MS ??= '0'; // no Tedography runs here: imports are imitated
 const T = (process.env.STAGE_D_DIR = path.join(BASE, 'trials')), TED = (process.env.PB_TEDOGRAPHY_ROOT = path.join(BASE, 'Tedography'));
 rmSync(BASE, { recursive: true, force: true }); mkdirSync(T, { recursive: true });
 const FAKE = path.join(T, 'fake.txt'); writeFileSync(FAKE, 'ok'); process.env.PB_TEST_FILL = `@${FAKE}`; process.env.PB_REMOVAL_PREVIEW = 'off'; // a local stand-in for Adobe's Generative Fill

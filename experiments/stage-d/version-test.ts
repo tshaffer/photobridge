@@ -8,6 +8,7 @@ import path from 'node:path';
 import sharp, { type Sharp } from 'sharp';
 sharp.cache(false);
 const HOME = process.env.HOME!, SRC = path.join(HOME, 'PhotoBridgeTrials/nef-probe'), REAL = path.join(HOME, 'PhotoBridgeTrials/stage-d'), BASE = path.join(HOME, 'PhotoBridgeTrials/version-tests'), PS = process.argv.includes('--photoshop');
+process.env.PB_IMPORT_WAIT_MS ??= '0'; // no Tedography runs here: imports are imitated
 const T = (process.env.STAGE_D_DIR = path.join(BASE, 'trials')), TED = (process.env.PB_TEDOGRAPHY_ROOT = path.join(BASE, 'Tedography'));
 rmSync(BASE, { recursive: true, force: true }); mkdirSync(T, { recursive: true });
 let pass = 0, fail = 0; const check = (l: string, ok: boolean, info: unknown = '') => { ok ? pass++ : fail++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${l}${!ok && info !== '' ? `  (${String(info).slice(0, 1500)})` : ''}`); };

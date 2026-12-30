@@ -1342,3 +1342,19 @@ As with "revise", the choice is part of the name, because ChatGPT's connector re
 - **A running service must be restarted.**
 
 **Tests:** `version-test.ts` 53/53 (37 without Photoshop), with three edits of one NEF through to a verified import: from a finished JPEG, from the untouched NEF, and from a PhotoBridge version that is not the latest. Existing tests: `revise` 48/48, `nef` 106/106, `flat` 107/107, `sitting` 93/93 (with Photoshop), `delivery-ps` 20/20 photo and 20/20 slide, `handedit` 154/154, `batch` 55/55, `delivery` 36/36, `rewritten` 50/50, `failure` 22/22, `selfcheck` 23/23, `signin` 29/29, `tone` 14/14, `pv-regression` 15/15 (without Photoshop), and `verify` 24/24 without its missing session. Not tested: a real photo through Tedography's own Import and ChatGPT.
+
+## One-step sending and automatic import (30 December 2026, Ted's request)
+
+**Tedography, sending:** **Edit with ChatGPT** (toolbar, right-click menu and Edit Queue) queues and exports the selected photos and copies a request that names only those photos, split into batches of 20. **Add to Edit Queue** now exports too. Two waiting photos with the same name are named by their working names. A note changed later is written to `manifest.json`, where PhotoBridge reads it.
+
+**Tedography, automatic import** (`apps/api/src/photoBridge/autoImport.ts`): every 2 seconds the server looks in Exported TIFFs for `…_edited_photobridge.jpg`. It imports a file only if its SHA-256 matches the finished JPEG in one of PhotoBridge's delivery records, which are written last. It is marked Manual. Anything else stays, and the Edit Queue says why. Off switch: `TEDOGRAPHY_PHOTOBRIDGE_AUTO_IMPORT=false`.
+
+**PhotoBridge:** ChatGPT calls `check_import` in the same turn as `deliver` for a photo. It waits up to 45 seconds for the import (`PB_IMPORT_WAIT_MS`), then says it was not imported. Slides are unchanged: Ted still clicks Replace. For "everything that is waiting", ChatGPT says how many and asks first.
+
+**A running service must be restarted. Tool descriptions changed, so the ChatGPT plugin needs a refresh.**
+
+**Tests:** end to end with Tedography's real server and page, on a disposable library with its own database: a HEIC became a new photo and a NEF's display was replaced, each imported by itself and verified, with the originals unchanged. A PhotoBridge-named file without an approval record, and an ordinary edit, were left alone. The edits were stand-in files. Tedography: 242 server and 54 web tests. PhotoBridge: `sitting` 68/68 and `version` 37/37 (both without Photoshop), `batch` 55/55, `nef` 106/106, `revise` 48/48, `delivery` 36/36, `selfcheck` 23/23. Not tested: slides through the new button, and more than 20 photos at once.
+
+**First real use (30 December 2026):** ten NEF photos in two ChatGPT batches (three, then seven sent with **Edit with ChatGPT** from Chrome). `check_import` finished 3 to 9 seconds after each delivery, the batches went on without Ted reporting an import, and Exported TIFFs was empty afterwards.
+
+**Tedography, search:** a **PhotoBridge** filter (Edited, Waiting, Not edited) follows the same information as the badges. With **RAW File: Has a NEF**, **Not edited** lists the Nikon photos still to send.

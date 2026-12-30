@@ -123,7 +123,7 @@ export function describeWaiting(current: { name: string; stem: string; state: Se
   if (done) lines.push(`Not shown: ${done} already delivered by PhotoBridge. When Ted asks to change a delivered photo, call start_editing with "revise" before its name, e.g. "revise IMG_1234" (photos only; revising a slide is not supported yet).${VERSIONS}`);
   if (unsupported.length) lines.push(`Can't be started:\n${unsupported.map((w) => `- ${w.where}${w.note ? ` (Ted's note: "${w.note}")` : ''}: ${w.why}.`).join('\n')}`);
   lines.push(current ? `Current session: ${current.name} (${current.stem}), ${current.state}.` : 'No current session.');
-  lines.push('Start or resume one only when Ted names it or clearly indicates it; if unsure which he means, ask him.');
+  lines.push('Start or resume one only when Ted names it or clearly indicates it; if unsure which he means, ask him. Everything Ted puts in the Edit Queue is listed here, including photos he may not edit for months. So if he asks for "everything" that is waiting, first tell him how many there are and ask whether he means all of them.');
   return lines.join('\n');
 }
 
@@ -197,6 +197,12 @@ export type ImportOutcome = 'not imported yet' | 'verified' | 'failed' | 'ambigu
 export interface ImportCheck { outcome: ImportOutcome; lines: string[]; importedFile: string | null; importedAt: string | null }
 const findNamed = (dir: string, base: string) => new Promise<string[]>((res) => execFile('/usr/bin/find', [dir, '-type', 'f', '-iname', base], { maxBuffer: 1 << 26 },
   (_e, out) => res(out.split('\n').filter((f) => f && !f.slice(dir.length).split('/').some((x) => x.startsWith('.'))))));
+/** Tedography imports a photo's approved edit by itself, within a few seconds, once it sees the delivery record. Waits until the JPEG
+ *  has left Exported TIFFs, or gives up: Tedography may not be running, and then Ted imports it. Slides are replaced by Ted. */
+export async function awaitImport(s: State, ms = Number(process.env.PB_IMPORT_WAIT_MS ?? 45000)): Promise<void> {
+  const jpg = s.target?.kind === 'photo' ? s.delivered?.files.find((f) => f.role === 'finished JPEG') : null;
+  for (const end = Date.now() + ms; jpg && existsSync(jpg.path) && Date.now() < end;) await new Promise((r) => setTimeout(r, Math.min(500, ms)));
+}
 /** Finds this delivery's JPEG in Tedography's library and checks it is byte-for-byte the delivered file. Photos: imported by Import
  *  Edited Files into Media (beside the original). Slides: Use Finished Edit as Display → Replace writes
  *  Slides/Library/<batch>/.tedography-display/<slide>__<first 12 hex of its SHA-256>.jpg. Also re-checks the original (for a
@@ -219,7 +225,7 @@ export async function checkImport(s: State, originals: string[]): Promise<Import
       if (all[0] !== want) lines.push(`But a newer display file exists (${path.basename(all[0]!)}).`);
       if (waiting) lines.push(`But ${jpg.path} is still in Exported TIFFs too: Import normally moves it.`);
     } else if (existsSync(want)) { outcome = 'failed'; lines.push(`FAILED: ${path.basename(want)} has the delivery's name but not its content.`); }
-    else if (waiting && hash(jpg.path) === jpg.sha) { outcome = 'not imported yet'; lines.push(`Not imported yet: ${path.basename(jpg.path)} is still waiting in Exported TIFFs, unchanged. In Tedography's Edit Queue, click Import Edited Files.`); }
+    else if (waiting && hash(jpg.path) === jpg.sha) { outcome = 'not imported yet'; lines.push(`Not imported yet: ${path.basename(jpg.path)} is still waiting in Exported TIFFs, unchanged. Tedography normally imports it by itself. Ask Ted to check that Tedography is running, and to look in its Edit Queue: it says there if something is wrong, and Import Edited Files imports it by hand. Then call check_import again.`); }
     else { outcome = 'ambiguous'; lines.push(`Ambiguous: ${path.basename(jpg.path)} is neither waiting in Exported TIFFs${waiting ? ' unchanged' : ''} nor stored as this photo's display in ${dir}.`); }
   } else if (s.target.kind === 'photo') {
     const base = path.basename(jpg.path), waiting = existsSync(jpg.path), waitingSame = waiting && hash(jpg.path) === jpg.sha;
@@ -231,7 +237,7 @@ export async function checkImport(s: State, originals: string[]): Promise<Import
       lines.push(`Imported: ${importedFile} is identical to the delivered JPEG (SHA-256 ${jpg.sha.slice(0, 12)}…)${beside && importedFile !== beside ? `, though not beside the original (${path.dirname(s.source!)})` : ', beside the original'}.`);
       lines.push(thumb(jpg.sha) ? 'Tedography has made its thumbnail, so it is registered in the library.' : 'Tedography has not made its thumbnail yet (it may still be processing).');
       if (waiting) { outcome = 'ambiguous'; lines.push(`But ${jpg.path} is still in Exported TIFFs too${waitingSame ? ' (identical)' : ' (DIFFERENT content)'}: Import normally moves it.`); }
-    } else if (!found.length && waitingSame) { outcome = 'not imported yet'; lines.push(`Not imported yet: ${base} is still waiting in Exported TIFFs, unchanged. In Tedography's Edit Queue, click Import Edited Files.`); }
+    } else if (!found.length && waitingSame) { outcome = 'not imported yet'; lines.push(`Not imported yet: ${base} is still waiting in Exported TIFFs, unchanged. Tedography normally imports it by itself. Ask Ted to check that Tedography is running, and to look in its Edit Queue: it says there if something is wrong, and Import Edited Files imports it by hand. Then call check_import again.`); }
     else if (other.length && !same.length) { outcome = 'failed'; lines.push(`FAILED: ${other.join(', ')} ${other.length > 1 ? 'have' : 'has'} the delivery's name but not its content (SHA-256 ${other.map((f) => (hash(f) ?? 'unreadable').slice(0, 12)).join(', ')}…, delivered ${jpg.sha.slice(0, 12)}…).`); }
     else if (found.length > 1) { outcome = 'ambiguous'; lines.push(`Ambiguous: ${found.length} files named ${base} in Media (${found.join(', ')}); ${same.length} identical to the delivery.`); }
     else { outcome = 'ambiguous'; lines.push(`Ambiguous: ${base} is neither in Exported TIFFs${waiting ? ' unchanged' : ''} nor in Media under that name.${thumb(jpg.sha) ? ' Tedography does have a thumbnail of exactly this content, so it was imported, perhaps under another name.' : ''}`); }

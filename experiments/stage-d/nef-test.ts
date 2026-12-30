@@ -9,6 +9,7 @@ import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/cli
 import sharp from 'sharp';
 sharp.cache(false);
 const HOME = process.env.HOME!, SRC = path.join(HOME, 'PhotoBridgeTrials/nef-probe'), BASE = path.join(HOME, 'PhotoBridgeTrials/nef-tests');
+process.env.PB_IMPORT_WAIT_MS ??= '0'; // no Tedography runs here: imports are imitated
 const T = (process.env.STAGE_D_DIR = path.join(BASE, 'trials')), TED = (process.env.PB_TEDOGRAPHY_ROOT = path.join(BASE, 'Tedography'));
 rmSync(BASE, { recursive: true, force: true }); mkdirSync(T, { recursive: true });
 const { sha } = await import('./session.ts'), { nefShape, nikonTags } = await import('./nef.ts');

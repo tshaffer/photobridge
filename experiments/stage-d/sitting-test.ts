@@ -9,6 +9,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSy
 import path from 'node:path';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 const HOME = process.env.HOME!, REAL = path.join(HOME, 'PhotoBridgeTrials/stage-d'), BASE = path.join(HOME, 'PhotoBridgeTrials/sitting-tests');
+process.env.PB_IMPORT_WAIT_MS ??= '0'; // no Tedography runs here: imports are imitated
 const T = (process.env.STAGE_D_DIR = path.join(BASE, 'trials')), TED = (process.env.PB_TEDOGRAPHY_ROOT = path.join(BASE, 'Tedography'));
 const PS = process.env.PB_TEST_PHOTOSHOP === '1';
 rmSync(BASE, { recursive: true, force: true }); mkdirSync(T, { recursive: true });
@@ -113,8 +114,10 @@ for (const f of [...GO, ...STAY]) put(at1(...f), `stand-in ${f.join('/')}`);
 const own1 = [st(s1).arw, at1('work', `${st(s1).stem}-PhotoBridge.psd`), at1('out', `${st(s1).stem}-PhotoBridge.jpg`)], all1 = () => [...own1, ...GO.map((f) => at1(...f))].filter(existsSync).length;
 r = await call('check_import', { session: s1 }); check('   not imported yet: no working file is cleared', all1() === 7 && !/Working files/.test(r.t), all1());
 r = await call('check_import', { session: s1 }); check('check_import before Import: NOT IMPORTED YET', !r.err && /IMPORT CHECK \(IMG_7171__tdg0f1023d0\): NOT IMPORTED YET\./.test(r.t) && /Import Edited Files/.test(r.t), r.t);
-renameSync(del.path, J('Media/Trip', name)); // what Import Edited Files does
-r = await call('check_import', { session: s1 });
+// Tedography imports it by itself a moment later: one call waits for that. (Imitated: the move Tedography makes.)
+process.env.PB_IMPORT_WAIT_MS = '1200'; { const t = Date.now(); r = await call('check_import', { session: s1 }); check('no import comes: it gives up after the wait, says so, and names Import Edited Files', /NOT IMPORTED YET/.test(r.t) && /check that Tedography is running/.test(r.t) && Date.now() - t >= 1200 && Date.now() - t < 6000, Date.now() - t); }
+process.env.PB_IMPORT_WAIT_MS = '20000'; setTimeout(() => renameSync(del.path, J('Media/Trip', name)), 1500);
+{ const t = Date.now(); r = await call('check_import', { session: s1 }); check('it waits for the import, and goes on as soon as it is there', Date.now() - t >= 1400 && Date.now() - t < 12000, Date.now() - t); } process.env.PB_IMPORT_WAIT_MS = '0';
 check('after Import: VERIFIED, beside the original, metadata and orientation checked, original unchanged', !r.err && /: VERIFIED\./.test(r.t) && /beside the original/.test(r.t) && /Metadata: \d+ tags match/.test(r.t) && /Orientation: upright once/.test(r.t) && /Original \(.*IMG_7171\.HEIC\): unchanged/.test(r.t), r.t);
 check('   verified: the large working files are cleared, the source copy and the delivered PSD included', all1() === 0 && /Working files: PhotoBridge cleared 7 of its own files/.test(r.t) && st(s1).tidied?.files === 7, r.t.match(/Working files.*/)?.[0]);
 check('   kept: another PSD (and said so), settings, previews, the exact original, the hand folder, the state', STAY.every((f) => existsSync(at1(...f))) && existsSync(st(s1).xmp) && existsSync(at1('state.json')) && /Kept: work\/earlier-PhotoBridge\.psd \(no identical copy is with the delivered files\)/.test(r.t), r.t.match(/Kept.*/)?.[0]);
