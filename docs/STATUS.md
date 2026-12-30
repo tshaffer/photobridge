@@ -1358,3 +1358,19 @@ As with "revise", the choice is part of the name, because ChatGPT's connector re
 **First real use (30 December 2026):** ten NEF photos in two ChatGPT batches (three, then seven sent with **Edit with ChatGPT** from Chrome). `check_import` finished 3 to 9 seconds after each delivery, the batches went on without Ted reporting an import, and Exported TIFFs was empty afterwards.
 
 **Tedography, search:** a **PhotoBridge** filter (Edited, Waiting, Not edited) follows the same information as the badges. With **RAW File: Has a NEF**, **Not edited** lists the Nikon photos still to send.
+
+## Faster hand-over between the photos of a batch (30 December 2026, Ted's request)
+
+Measured over 8 real hand-overs, Ted waited 36 s on average (30 to 44) between approving a photo and seeing the next: about 14 s to open its PSD in Photoshop, 9 s for the comparison and Preview, 2 s to deliver and check, and 11 s of ChatGPT's pauses between three calls. Clearing the working files took 0.1 s, so postponing it would gain nothing.
+
+- **The PSD stays closed.** When a finished photo is put away, `pending.kept` records the full-size picture exported from it after its code was issued, with its SHA-256, and the document's layers. `Session.resume(true)` then leaves the PSD closed (`ps.parked`) and the comparison uses that picture. It does so only if the picture and the PSD are byte for byte what was saved, the code still covers them, and the PSD isn't open in Photoshop. Otherwise the PSD is opened as before.
+- **Opened when needed.** Any tool that needs the document opens it first (`openParked`, with resume's checks); tools that don't are listed in `WITHOUT_DOCUMENT`. The first change to a photo therefore takes about 14 s longer.
+- **One step.** For a batch photo with Ted, `deliver` also waits for the import (up to 20 s), checks it exactly as `check_import` does and, only if VERIFIED, opens the next picture. Otherwise the batch stops and says what was done. A failure after delivery never reads as a failed delivery. `go_on: false` stops after the check.
+- **Log:** `deliver`, `check_import` and `batch_next` are still recorded separately, the last two with `args.after: "deliver"`.
+- `batch_next` shows a photo again if something failed between opening it and showing it.
+- **Unchanged:** slides, single photos, and what a code covers.
+- **A running service must be restarted. Tool descriptions changed, so the ChatGPT plugin needs a refresh.**
+
+`verify-test.ts` needs the session `dsc02703-d1`, which is no longer on the Mac.
+
+**Tests:** new `handover-test.ts` 42/42: five NEFs through Photoshop and Preview with an imitated import, including no import, a damaged import, altered saved files, a change asked for, a photo put off, and a photo that could not be shown. In its five runs that got that far, approval to the next photo in Preview took 4.5 to 5.4 s, without ChatGPT's pauses or a real import. Existing tests: `batch` 56/56, `sitting` 95/95 (with Photoshop), `nef` 58/58 (L1, L4), `revise` 48/48, `version` 53/53, `delivery-ps` 20/20 photo and 20/20 slide, `flat` 107/107 (three checks reworded for the automatic import), `handedit` 154/154, `object` 46/46 (nothing uploaded), `compare` 25/25, `delivery` 36/36, `failure` 22/22, `selfcheck` 23/23, `signin` 29/29, `tone` 14/14. Not yet used with ChatGPT.

@@ -72,7 +72,7 @@ for (const [n, from] of Object.entries(pics)) {
   r = await call('local_adjustment', { name: 'lift', brightness: 6 }); check('a Photoshop adjustment', !r.err, r.err ? r.t : '');
   r = await call('compare_before_after', { before: 'start', long_edge: 800 }); check('before and after', !r.err && !!r.img, r.err ? r.t : '');
   r = await call('request_delivery'); const code = r.t.match(/APPROVAL CODE: (\w+)/)?.[1]; check('request_delivery: checks pass', !r.err && !!code, r.t); if (!code) { await call('close_without_delivery', { outcome: 'cancelled', reason: 'test' }); continue; }
-  r = await call('deliver', { approval_code: code }); check('delivered; says Import Edited Files, without replacing', !r.err && /Import Edited Files/.test(r.t) && !/replaces/.test(r.t), r.t);
+  r = await call('deliver', { approval_code: code }); check('delivered; says Tedography imports it by itself, without replacing', !r.err && /Tedography imports the picture by itself/.test(r.t) && !/replaces/.test(r.t), r.t);
   const st = state().s, jpg = st.delivered?.files.find((f: any) => f.role === 'finished JPEG'), psd = st.delivered?.files.find((f: any) => f.role === 'master PSD'), rec = st.delivered && JSON.parse(readFileSync(st.delivered.record, 'utf-8')); if (!jpg) { check('delivery recorded', false); continue; }
   check('name: Import matches it to the photo', path.basename(jpg.path) === `${W(n)}_edited_photobridge.jpg`, path.basename(jpg.path));
   check('the record names the original and the export, not the HEIC copy', rec.original.sha === was && rec.prepared.sha === copyWas);

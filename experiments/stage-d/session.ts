@@ -89,7 +89,10 @@ export interface State {
   /** A delivery in progress: what has been written so far. Left in place if delivery fails or the process dies, so a retry is refused. */
   delivering?: { code: string; at: string; placed: Placed[] } | null;
   pending?: { code: string; jpg: string; jpgSha: string; psd: string | null; psdSha: string | null; rev: number; psState: string | null; at: string; framing?: FramingReport | null;
-    /** Issued in a batch while Ted was away: not told to anyone, and refused, until the comparison has been opened for him. */ held?: boolean } | null;
+    /** Issued in a batch while Ted was away: not told to anyone, and refused, until the comparison has been opened for him. */ held?: boolean;
+    /** Taken when the finished picture was put away: the full-size picture the comparison shows, and what the document holds. With it, the
+     *  picture can be shown, approved and delivered without opening the PSD in Photoshop (Ted's request, 30 Dec 2026). */
+    kept?: { after: string; afterSha: string; layers: string[]; channels: string[] } | null } | null;
   delivered?: { at: string; code: string; files: Placed[]; record: string } | null;
   /** A revision of a delivered photo (revise.ts). of: the session it was delivered from; psd: this session's copy of its master PSD (null: none was
    *  delivered); framing: as delivered; earlier: the JPEG names already used for this photo, wherever those files are now. */
@@ -107,7 +110,8 @@ export interface State {
   revisions: Revision[]; rev: number; lastSidecarSha: string; acrSha: string | null;
   render: { docId: number; rev: number } | null;
   effective: Record<string, string | null>;
-  ps: { docId: number; path: string; state: string; index?: number; fromRev: number; startState: string; /** SHA-256 of the PSD when PhotoBridge saved it to set the session aside */ savedSha?: string } | null;
+  ps: { docId: number; path: string; state: string; index?: number; fromRev: number; startState: string; /** SHA-256 of the PSD when PhotoBridge saved it to set the session aside */ savedSha?: string;
+    /** Resumed without opening the PSD in Photoshop: openParked() opens it as soon as something needs the document. docId means nothing meanwhile. */ parked?: boolean } | null;
   archivedPsds: string[];
   dustmagic: { pid: number; tiff: string; exportedMtime: number; startedAt: number; mode: 'interactive' | 'auto'; report: string | null; base: string } | null;
   counters: { previews: number; exports: number };
@@ -483,6 +487,7 @@ export class Session {
   /** The document previews come from: the current render (RAW phase) or the working PSD. */
   async currentDoc(): Promise<{ docId: number; renderMs: number }> {
     if (this.s.phase === 'photoshop') {
+      await this.openParked();
       await this.settleVisibility();
       const p = await this.g.probe(this.s.ps!.docId, 20);
       if (!p.doc) throw new Problem('The Photoshop working document is not open. Ask Ted whether it was closed.');
@@ -550,14 +555,16 @@ export class Session {
   }
   async returnToRaw(confirm: boolean): Promise<string> {
     this.requirePs(); this.noOpenRemoval();
-    await this.settleVisibility();
-    const p = await this.g.probe(this.s.ps!.docId, 20);
-    const extra = p.doc ? p.doc.layers.filter((l) => l !== 'Background') : [];
-    const masks = p.doc ? p.doc.channels : [];
+    // Not opened since it was put away: what it holds is known, so it need not be opened only to be closed again.
+    const kept = this.s.ps!.parked && this.s.pending?.kept && !(await this.openInPhotoshop()) && this.psdAsSaved() ? this.s.pending.kept : null;
+    if (!kept) { await this.openParked(); await this.settleVisibility(); }
+    const p: { doc: Pick<DocState, 'layers' | 'channels'> & Partial<DocState> | null } = kept ? { doc: null } : await this.g.probe(this.s.ps!.docId, 20);
+    const extra = kept ? kept.layers.filter((l) => l !== 'Background') : p.doc ? p.doc.layers.filter((l) => l !== 'Background') : [];
+    const masks = kept ? kept.channels : p.doc ? p.doc.channels : [];
     const what = `Photoshop work that would NOT carry over to a new RAW render: layers [${extra.join(', ') || 'none'}], masks [${masks.join(', ') || 'none'}]. The PSD file is kept (${path.basename(this.s.ps!.path)}).`;
     if (!confirm) return `${what} Call again with confirm_discard true to return to RAW editing.`;
     if (p.doc) {
-      if (moved(p.doc, this.s.ps!)) throw new Problem('The working document has changes made outside PhotoBridge. Adopt or resolve them first.');
+      if (moved(p.doc as DocState, this.s.ps!)) throw new Problem('The working document has changes made outside PhotoBridge. Adopt or resolve them first.');
       await this.g.act('save and close PSD', `var d = docById(${this.s.ps!.docId}); if (docPath(d) !== ${q(this.s.ps!.path)}) throw new Error('identity'); live(); d.save(); d.close(SaveOptions.DONOTSAVECHANGES); return J(true);`, 120);
     }
     this.s.archivedPsds.push(this.s.ps!.path); this.s.removal = null; this.s.removals = []; this.s.ps = null; this.s.phase = 'raw'; this.save();
@@ -1257,8 +1264,14 @@ export class Session {
     const kept = keepCode ? this.s.pending : null;
     if (keepCode && (!kept || kept.rev !== this.s.rev || kept.psState !== (this.s.ps?.state ?? null) || (kept.psd && (!existsSync(kept.psd) || sha(kept.psd) !== kept.psdSha)))) throw new Problem('The picture is not prepared for approval as it is now: call request_delivery first. Nothing was changed.');
     let saved = '';
-    if (kept) { if (this.s.phase === 'photoshop') { await this.currentDoc(); this.s.ps!.savedSha = kept.psdSha!; } kept.held = true; }
-    else if (this.s.phase === 'photoshop') {
+    const parked = !!this.s.ps?.parked; // never opened since it was put away, so there is nothing to save or close
+    if (parked && !this.psdAsSaved()) throw new Problem(`The working PSD ${path.basename(this.s.ps!.path)} is not the file PhotoBridge saved: it has changed since. Nothing was changed; tell Ted (Claude Code needs to look at this).`);
+    if (kept && parked) kept.held = true;
+    else if (parked) saved = '';
+    else if (kept) {
+      if (this.s.phase === 'photoshop') { const { docId } = await this.currentDoc(); this.s.ps!.savedSha = kept.psdSha!; kept.kept = this.keepPicture(kept.at, (await this.g.probe(docId, 20)).doc!); }
+      kept.held = true;
+    } else if (this.s.phase === 'photoshop') {
       await this.currentDoc(); // the usual checks: open, not on an earlier history step, no hidden layers, no changes outside PhotoBridge
       const ps = this.s.ps!;
       await this.g.act('save PSD to set aside', `var d = docById(${ps.docId}); if (!d || docPath(d) !== ${q(ps.path)}) throw new Error('identity'); app.activeDocument = d;
@@ -1270,39 +1283,68 @@ export class Session {
     this.s.setAside = { at: new Date().toISOString(), reason }; this.save();
     if (code) record('deliveries.jsonl', { session: this.s.name, event: 'code cancelled', code, reason: 'set aside' });
     record('sessions.jsonl', { session: this.s.name, event: 'set aside', reason, phase: this.s.phase, codeCancelled: code ?? null });
-    saved += await this.closeDocument();
+    if (!parked) saved += await this.closeDocument();
     return `Set aside: ${this.s.stem} (${this.s.phase === 'raw' ? 'RAW' : 'Photoshop'} phase, settings revision ${this.s.rev}).${saved}${code ? ` The approval code ${code} is cancelled; a new one is issued after resuming.` : ''} Resume it later with start_editing.`;
   }
   /** Makes a set-aside or unfinished session editable again. Photoshop phase: if the working document is no longer open, reopens
    *  the PSD, but only if it is exactly the file PhotoBridge saved; a copy Ted has open with unsaved changes is refused. */
-  async resume(): Promise<string> {
+  /** showOnly (batches): the finished picture is only to be shown for approval. The PSD is checked but stays closed; openParked() opens it if Ted wants a change. */
+  async resume(showOnly = false): Promise<string> {
     this.finished();
     const notes: string[] = [];
-    if (this.s.phase === 'photoshop') {
-      const ps = this.s.ps!;
-      const p = await this.g.probe(ps.docId, 20);
-      if (p.doc && p.doc.path === ps.path) notes.push('Its working document is still open in Photoshop.');
-      else {
-        if (!existsSync(ps.path)) throw new Problem(`The working PSD ${ps.path} is missing, so the session cannot be resumed. Nothing was changed; tell Ted (Claude Code needs to look at this).`);
-        const h = sha(ps.path);
-        if (ps.savedSha && h !== ps.savedSha) throw new Problem(`The working PSD ${path.basename(ps.path)} is not the file PhotoBridge saved when the session was set aside: it has changed since. Nothing was opened; tell Ted (Claude Code needs to look at this).`);
-        const r = await this.g.open<{ id: number; state: string; index: number; path: string; opened: boolean; unsaved: boolean }>('reopen working PSD', `var d = null; for (var i = 0; i < app.documents.length; i++) if (docPath(app.documents[i]) === ${q(ps.path)}) d = app.documents[i];
-          var opened = false; if (!d) { live(); d = pbOpen(File(${q(ps.path)})); opened = true; }
-          return J({id: d.id, state: d.activeHistoryState.name, index: d.historyStates.length - 1, path: docPath(d), opened: opened, unsaved: !d.saved});`, 120);
-        if (r.path !== ps.path) throw new Problem(`Photoshop opened a different file (${r.path}). Nothing more was done; tell Ted.`);
-        if (r.unsaved) throw new Problem(`The working PSD is open in Photoshop with unsaved changes that PhotoBridge did not make. Ask Ted what he changed: he can save or revert them, then try again. Nothing was changed.`);
-        ps.docId = r.id; ps.state = r.state; ps.index = r.index;
-        if (this.s.pending?.held) { if (this.s.pending.psdSha === h) this.s.pending.psState = r.state; else this.s.pending = null; } // the same file, reopened: its history starts again
-        const rem = this.s.removal; // Photoshop or the document was closed meanwhile: is an unsettled removal still in it?
-        if (rem) { const has = (await this.g.probe(r.id, 20)).doc!.layers.includes(rem.layer); if (!has || rem.phase !== 'review') { if (has) await this.dropRemovalLayer(rem); this.s.removal = null; notes.push(`The removal "${rem.name}" was not finished when the document was closed, so it is gone; the picture is as it was before it. Propose it again if Ted still wants it.`); record('generative.jsonl', { session: this.s.name, event: 'lost when the document was closed', name: rem.name }); } }
-        notes.push(`${r.opened ? 'Reopened' : 'Found'} its working document ${path.basename(ps.path)} in Photoshop${ps.savedSha ? ', exactly as PhotoBridge saved it' : '. PhotoBridge has no fingerprint from setting it aside, so check the preview with Ted before continuing'}. Photoshop's history starts again from here, so undo cannot go back past this point.`);
-      }
-    }
-    if (this.onDelivered && !existsSync(this.p('before', 'photoshop-start.tif'))) // a revision opened for the first time: the delivered version, to compare with
+    if (showOnly && this.keptPicture() && this.psdAsSaved() && !(await this.openInPhotoshop())) {
+      this.s.ps!.parked = true;
+      notes.push('Its working document is exactly as PhotoBridge saved it. It is not open in Photoshop: PhotoBridge opens it by itself (about 15 seconds) if you make a change.');
+    } else if (this.s.phase === 'photoshop') await this.reopen(notes);
+    if (this.onDelivered && !this.s.ps!.parked && !existsSync(this.p('before', 'photoshop-start.tif'))) // a revision opened for the first time: the delivered version, to compare with
       await this.exportFrom(this.s.ps!.docId, [{ path: this.p('before', 'photoshop-start.tif'), format: 'tif8' }]);
     const was = this.s.setAside; this.s.setAside = null; this.save();
-    record('sessions.jsonl', { session: this.s.name, event: 'resumed', wasSetAside: !!was, phase: this.s.phase });
+    record('sessions.jsonl', { session: this.s.name, event: 'resumed', wasSetAside: !!was, phase: this.s.phase, ...(this.s.ps?.parked ? { parked: true } : {}) });
     return `Resumed: ${this.s.stem}, ${this.s.phase === 'raw' ? 'RAW' : 'Photoshop'} phase, settings revision ${this.s.rev} (${this.s.revisions[this.s.rev]!.label}).${was ? ` It was set aside ${was.at}${was.reason ? ` ("${was.reason}")` : ''}.` : ''} ${notes.join(' ')}${this.s.pending && !this.s.pending.held ? '' : ' No approval code is outstanding: call request_delivery when Ted is happy.'}`.trim();
+  }
+  /** The full-size picture of the finished document, for showing it later without Photoshop: only if it was exported after the code was issued, so from exactly this state. */
+  private keepPicture(since: string, d: DocState) {
+    const f = this.p('before', 'current.tif');
+    return existsSync(f) && statSync(f).mtimeMs >= Date.parse(since) ? { after: f, afterSha: sha(f), layers: d.layers, channels: d.channels } : null;
+  }
+  /** That picture, if the approval code still covers the document and the file is unchanged. */
+  keptPicture(): string | null {
+    const p = this.s.pending, k = p?.kept, ps = this.s.ps;
+    return k && ps && this.s.phase === 'photoshop' && !this.s.removal && p.rev === this.s.rev && p.psState === ps.state && p.psd === ps.path && p.psdSha === ps.savedSha && existsSync(k.after) && sha(k.after) === k.afterSha ? k.after : null;
+  }
+  private psdAsSaved() { const ps = this.s.ps!; return !!ps.savedSha && existsSync(ps.path) && sha(ps.path) === ps.savedSha; }
+  /** Whether the working PSD is open in Photoshop (Ted may have opened it himself). Never starts Photoshop. */
+  private async openInPhotoshop(): Promise<boolean> {
+    if ((await run('/usr/bin/pgrep', ['-f', `${APP}/Contents/MacOS/`])).code !== 0) return false;
+    return this.g.read<boolean>(`var f = false; for (var i = 0; i < app.documents.length; i++) if (docPath(app.documents[i]) === ${q(this.s.ps!.path)}) f = true; return J(f);`, 30);
+  }
+  /** Opens a document that resume() left closed. Every step that needs it calls this first. */
+  async openParked(): Promise<string> {
+    if (!this.s.ps?.parked) return '';
+    const notes: string[] = []; await this.reopen(notes); this.s.ps.parked = false; this.save();
+    record('sessions.jsonl', { session: this.s.name, event: 'opened in Photoshop' });
+    return notes.join(' ');
+  }
+  /** Reopens the PSD, but only if it is exactly the file PhotoBridge saved. */
+  private async reopen(notes: string[]): Promise<void> {
+    const ps = this.s.ps!;
+    const p = ps.parked ? { doc: null as DocState | null } : await this.g.probe(ps.docId, 20);
+    if (p.doc && p.doc.path === ps.path) notes.push('Its working document is still open in Photoshop.');
+    else {
+      if (!existsSync(ps.path)) throw new Problem(`The working PSD ${ps.path} is missing, so the session cannot be resumed. Nothing was changed; tell Ted (Claude Code needs to look at this).`);
+      const h = sha(ps.path);
+      if (ps.savedSha && h !== ps.savedSha) throw new Problem(`The working PSD ${path.basename(ps.path)} is not the file PhotoBridge saved when the session was set aside: it has changed since. Nothing was opened; tell Ted (Claude Code needs to look at this).`);
+      const r = await this.g.open<{ id: number; state: string; index: number; path: string; opened: boolean; unsaved: boolean }>('reopen working PSD', `var d = null; for (var i = 0; i < app.documents.length; i++) if (docPath(app.documents[i]) === ${q(ps.path)}) d = app.documents[i];
+        var opened = false; if (!d) { live(); d = pbOpen(File(${q(ps.path)})); opened = true; }
+        return J({id: d.id, state: d.activeHistoryState.name, index: d.historyStates.length - 1, path: docPath(d), opened: opened, unsaved: !d.saved});`, 120);
+      if (r.path !== ps.path) throw new Problem(`Photoshop opened a different file (${r.path}). Nothing more was done; tell Ted.`);
+      if (r.unsaved) throw new Problem(`The working PSD is open in Photoshop with unsaved changes that PhotoBridge did not make. Ask Ted what he changed: he can save or revert them, then try again. Nothing was changed.`);
+      ps.docId = r.id; ps.state = r.state; ps.index = r.index;
+      if (this.s.pending?.held || (this.s.pending && ps.parked)) { if (this.s.pending.psdSha === h) this.s.pending.psState = r.state; else this.s.pending = null; } // the same file, reopened: its history starts again
+      const rem = this.s.removal; // Photoshop or the document was closed meanwhile: is an unsettled removal still in it?
+      if (rem) { const has = (await this.g.probe(r.id, 20)).doc!.layers.includes(rem.layer); if (!has || rem.phase !== 'review') { if (has) await this.dropRemovalLayer(rem); this.s.removal = null; notes.push(`The removal "${rem.name}" was not finished when the document was closed, so it is gone; the picture is as it was before it. Propose it again if Ted still wants it.`); record('generative.jsonl', { session: this.s.name, event: 'lost when the document was closed', name: rem.name }); } }
+      notes.push(`${r.opened ? 'Reopened' : 'Found'} its working document ${path.basename(ps.path)} in Photoshop${ps.savedSha ? ', exactly as PhotoBridge saved it' : '. PhotoBridge has no fingerprint from setting it aside, so check the preview with Ted before continuing'}. Photoshop's history starts again from here, so undo cannot go back past this point.`);
+    }
   }
 
   /** Closes PhotoBridge's own document in Photoshop when this picture is finished or set aside (Ted's wish, 23 Dec 2026). Only the
@@ -1315,7 +1357,7 @@ export class Session {
     const left = (why: string) => { record('fixes.jsonl', { session: this.s.name, event: 'document left open', file: name, why }); return ` ${name} is still open in Photoshop because ${why}. Tell Ted; he can close it himself.`; };
     try {
       if ((await run('/usr/bin/pgrep', ['-f', `${APP}/Contents/MacOS/`])).code !== 0) return '';
-      if (ps) await this.settleVisibility();
+      if (ps && !ps.parked) await this.settleVisibility();
       const r = await this.g.act<{ found: boolean; closed?: boolean; why?: string }>('close working document', `var was = null; try { was = app.activeDocument; } catch(e) {}
         var d = null; for (var i = 0; i < app.documents.length; i++) if (docPath(app.documents[i]) === ${q(file)}) d = app.documents[i];
         if (!d) return J({found: false});

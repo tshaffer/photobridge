@@ -123,14 +123,14 @@ Say "I'm ready". ChatGPT takes the pictures in your order and completes each one
 5. In Tedography, choose **Use Finished Edit as Display…**, then **Replace**. Tell ChatGPT "Replaced".
 6. ChatGPT checks it and opens the next slide.
 
-A photo is already finished, so it starts at step 4. Steps 5 and 6 need nothing from you: it's imported and checked by itself, and the next picture opens.
+A photo is already finished, so it starts at step 4. Steps 5 and 6 need nothing from you: as soon as you approve, it's delivered, imported and checked, and the next picture opens, all in one step.
 
 **Good to know**
 - **Nothing is delivered without you.** Each picture needs its own code, and ChatGPT gets the code only when the picture is on your screen.
-- **Ask for changes at any point.** The next picture waits.
+- **Ask for changes at any point.** The next picture waits. For a finished photo, the first change takes about 15 seconds longer, because PhotoBridge opens the photo in Photoshop only then.
 - **Say "set this one aside"** to put a picture off. It keeps your work, and ChatGPT goes on to the next. It's offered again when you ask what's left.
 - **To go on before replacing a picture in Tedography,** say so. ChatGPT reminds you at the end.
-- **You can stop after any picture** and say "I'm ready" later.
+- **You can stop after any picture** and say "I'm ready" later. To keep the next photo from opening, say so with your approval: "approve ABCD, then stop".
 - **A picture that can't be done is left out,** and ChatGPT tells you why.
 - **If ChatGPT stops during the preparation,** say "continue the batch". Nothing is lost, even after quitting PhotoBridge.
 - PhotoBridge keeps the Mac awake while ChatGPT works on a batch, for up to half an hour after its last step. Leave the lid open, and PhotoBridge running.

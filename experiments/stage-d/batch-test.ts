@@ -94,6 +94,7 @@ try {
   r = await call('request_delivery'); const kept = r.t.match(/APPROVAL CODE: (\w+)/)?.[1]; check('no DustMagic wanted: finished straight away', !r.err && !!kept, r.t);
   r = await next('later', true); check('put off when finished: kept with its code, and the photo\'s final approval comes', !r.err && /NEXT: IMG_7171/.test(r.t) && new RegExp(`APPROVAL CODE: ${secret}`).test(r.t) && previews() >= 2 && active() === p1 && st(s2).pending?.held && st(s2).pending.code === kept, r.t);
   r = await call('deliver', { approval_code: secret }); check('photo delivered with the code issued while he was away', !r.err && readdirSync(J('Edit/Exported TIFFs')).length === 1, r.t);
+  check('… not imported, so the next picture is not opened, and it says so', /NOT IMPORTED YET/.test(r.t) && /THE BATCH WAITS HERE/.test(r.t) && !/NEXT:/.test(r.t) && active() === p1, r.t);
   r = await next('later', true); check('Ted goes on without importing: allowed when he asks; only the put-off slide is left, and the photo is listed as not checked', !r.err && /Only pictures Ted put off are left \(TB\/DSC00012\)/.test(r.t) && /Delivered but not checked in Tedography: IMG_7171/.test(r.t), r.t);
   r = await next('none', true); check('the put-off slide comes again, finished, with the same code', !r.err && /NEXT: TB\/DSC00012/.test(r.t) && r.t.includes(`APPROVAL CODE: ${kept}`) && previews() >= 2, r.t);
   r = await call('deliver', { approval_code: kept! }); check('… and is delivered', !r.err && delivered() === 2, r.t);
