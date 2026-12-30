@@ -1,7 +1,8 @@
 // End-to-end test of Nikon NEF photographs through PhotoBridge's own tools and Photoshop, in a disposable tree laid out like Tedography's
 // (~/PhotoBridgeTrials/nef-tests). Sources are disposable copies of Ted's NEFs in ~/PhotoBridgeTrials/nef-probe.
-//   npx tsx nef-test.ts [photos, default L1 L4 L6 L9]   Closes only documents inside its own folder.
-// L1 landscape; L4 turned 270° in Nikon Transfer; L6 turned by the camera (orientation 8); L9 turned 90° in Nikon Transfer.
+//   npx tsx nef-test.ts [photos, default L1 L4 L6 L7 L8 L9]   Closes only documents inside its own folder.
+// L1 landscape; L4 turned 270° in Nikon Transfer; L6 turned by the camera (orientation 8); L9 turned 90° in Nikon Transfer;
+// L7 (turned 270°) and L8 saved by Nikon Capture Editor, with only a small JPEG inside.
 import { execFileSync } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -15,7 +16,7 @@ rmSync(BASE, { recursive: true, force: true }); mkdirSync(T, { recursive: true }
 const { sha } = await import('./session.ts'), { nefShape, nikonTags } = await import('./nef.ts');
 let pass = 0, fail = 0; const check = (l: string, ok: boolean, info: unknown = '') => { ok ? pass++ : fail++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${l}${info !== '' ? `  (${String(info).slice(0, ok ? 160 : 900)})` : ''}`); };
 const J = (...p: string[]) => path.join(TED, ...p), put = (f: string, from: string) => { mkdirSync(path.dirname(f), { recursive: true }); copyFileSync(from, f); chmodSync(f, 0o644); };
-const names = process.argv.slice(2).length ? process.argv.slice(2) : ['L1', 'L4', 'L6', 'L9'], W = (n: string) => `${n}__tdg0f1023d0`;
+const names = process.argv.slice(2).length ? process.argv.slice(2) : ['L1', 'L4', 'L6', 'L7', 'L8', 'L9'], W = (n: string) => `${n}__tdg0f1023d0`;
 const jpgFile = path.join(BASE, 'fake.jpg'); await sharp({ create: { width: 200, height: 100, channels: 3, background: '#888' } }).jpeg().toFile(jpgFile);
 for (const n of names) { put(J(`Media/Trip/${n}.NEF`), path.join(SRC, `${n}.NEF`)); put(J(`Media/Trash/Trip/${n}.NEF`), path.join(SRC, `${n}.NEF`)); put(J(`Edit/Active Edits/${W(n)}.NEF`), J(`Media/Trip/${n}.NEF`)); }
 put(J(`Edit/Active Edits/${W('FAKE')}.NEF`), jpgFile); put(J('Media/Trip/FAKE.NEF'), jpgFile);

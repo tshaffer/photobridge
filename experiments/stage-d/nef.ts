@@ -1,6 +1,7 @@
 // Nikon NEF photographs: what their files say that Camera Raw's result depends on. Found on Ted's D70 files (2026-12-25):
 //  - many files named .NEF are JPEGs or web pages, so the content decides, not the name;
 //  - the size in the file (3040 × 2014) is the sensor's; Camera Raw makes 3008 × 2000, as the camera's own JPEG inside the file;
+//  - after Nikon Capture Editor saved a file, the JPEG inside is only a small preview (384 × 255), so it says nothing about the size;
 //  - files turned in Nikon Transfer or Nikon Capture keep the turn only in Nikon's private data, which Camera Raw applies by itself;
 //  - ISO and lens are only in Nikon's private data.
 import { execFileSync } from 'node:child_process';
@@ -23,14 +24,20 @@ export function nefProblem(file: string): string | null {
 
 export interface NefShape { frame: { width: number; height: number }; orientation0: number; hiddenTurns: number }
 /** The picture's size before orientation (confirmed by the first render), its orientation, and the turn hidden in Nikon's data. */
+// Camera Raw's size where the JPEG inside can't tell it, by camera and sensor size. Measured on Ted's files (2026-12-30).
+const RENDERED: Record<string, { width: number; height: number }> = { 'NIKON D70 3040x2014': { width: 3008, height: 2000 } };
 export async function nefShape(file: string): Promise<NefShape> {
-  const e = JSON.parse(tool(['-j', '-n', '-G1', '-IFD0:Orientation', '-NikonCapture:Rotation', '-ImageWidth', '-ImageHeight', file]))[0];
+  const e = JSON.parse(tool(['-j', '-n', '-G1', '-IFD0:Orientation', '-NikonCapture:Rotation', '-IFD0:Model', '-ImageWidth', '-ImageHeight', file]))[0];
   const orientation0 = Number(e['IFD0:Orientation'] ?? 1), rotation = Number(e['NikonCapture:Rotation'] ?? 0);
   if (![0, 90, 180, 270].includes(rotation)) throw new Error(`${path.basename(file)} was turned by ${rotation}° in Nikon's software; only quarter turns are supported.`);
   if (rotation && orientation0 !== 1) throw new Error(`${path.basename(file)} was turned both by the camera and in Nikon's software, which has not been tested. Tell Ted: Claude Code needs to look at this file.`);
+  // The RAW picture itself is the largest one in the file; the others are previews.
+  const sizes = Object.keys(e).filter((k) => k.endsWith(':ImageWidth')).map((k) => ({ width: Number(e[k]), height: Number(e[k.replace(/ImageWidth$/, 'ImageHeight')]) })).filter((x) => x.width > 0 && x.height > 0);
+  const sensor = sizes.sort((p, q) => q.width * q.height - p.width * p.height)[0];
   let frame: NefShape['frame'] | null = null;
   try { const m = await sharp(tool(['-b', '-JpgFromRaw', file], 'buffer')).metadata(); if (m.width && m.height) frame = { width: Math.max(m.width, m.height), height: Math.min(m.width, m.height) }; } catch { /* no JPEG inside */ }
-  if (!frame) { const k = Object.keys(e), v = (n: string) => Number(e[k.find((x) => x.endsWith(`:${n}`))!]); frame = { width: v('ImageWidth'), height: v('ImageHeight') }; }
+  if (frame && sensor && (sensor.width - frame.width > 64 || sensor.height - frame.height > 64)) frame = null; // a small preview, not the whole picture
+  frame ??= (sensor && RENDERED[`${e['IFD0:Model']} ${sensor.width}x${sensor.height}`]) ?? sensor ?? { width: 0, height: 0 };
   if (!frame.width || !frame.height) throw new Error('Could not read the picture\'s size.');
   return { frame, orientation0, hiddenTurns: rotation / 90 };
 }

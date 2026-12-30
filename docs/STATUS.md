@@ -1374,3 +1374,9 @@ Measured over 8 real hand-overs, Ted waited 36 s on average (30 to 44) between a
 `verify-test.ts` needs the session `dsc02703-d1`, which is no longer on the Mac.
 
 **Tests:** new `handover-test.ts` 42/42: five NEFs through Photoshop and Preview with an imitated import, including no import, a damaged import, altered saved files, a change asked for, a photo put off, and a photo that could not be shown. In its five runs that got that far, approval to the next photo in Preview took 4.5 to 5.4 s, without ChatGPT's pauses or a real import. Existing tests: `batch` 56/56, `sitting` 95/95 (with Photoshop), `nef` 58/58 (L1, L4), `revise` 48/48, `version` 53/53, `delivery-ps` 20/20 photo and 20/20 slide, `flat` 107/107 (three checks reworded for the automatic import), `handedit` 154/154, `object` 46/46 (nothing uploaded), `compare` 25/25, `delivery` 36/36, `failure` 22/22, `selfcheck` 23/23, `signin` 29/29, `tone` 14/14. Not yet used with ChatGPT.
+
+## NEFs saved by Nikon Capture Editor (30 December 2026)
+
+`nefShape` took the photo's size from the JPEG inside the NEF. After Nikon Capture Editor saved a file, that JPEG is only a 384 × 255 preview, so `raw_set_settings` refused ("Camera Raw did not apply PhotoBridge's settings"). A JPEG much smaller than the RAW picture is now ignored; the size then comes from the camera and sensor size (measured for the D70), or for another camera from the sensor size, which the first render corrects. Crops and corrections made in Nikon Capture are not applied by Camera Raw; the turn is.
+
+All 243 NEFs in `Media/NEFs` are now read as 3008 × 2000; 33 were wrong before. No existing session had the wrong size. `nef-test.ts` now includes two such files by default: L7 and L8 54/54, L6 and L9 again 54/54. **A running service must be restarted.**
