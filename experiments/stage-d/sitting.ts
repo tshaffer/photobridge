@@ -52,9 +52,12 @@ function untouchedSidecar(xmp: string): boolean {
   return !/<crs:/.test(xml) && attrs.every((a) => SLIDESCAN_ONLY.includes(a));
 }
 interface Entry { sourceAssetId: string; originalFilename: string; originalBasename?: string; note?: string; exportedFilename?: string; exportedAt?: string }
+/** Whether want (lower case) names this picture: its own name, the exported file's, or a slide's with its batch ("t005/dsc03187"). */
+const isNamed = (w: { name: string; file: string }, want: string) => [w.name, path.basename(w.file, path.extname(w.file)), `${path.basename(path.dirname(path.dirname(w.file)))}/${w.name}`].some((n) => n.toLowerCase() === want);
 /** Edit Queue exports still in Active Edits, and slides prepared in Hand Edits/<batch>/work whose sidecar is untouched, each with
- *  the PhotoBridge sessions made from that same file (same path and content). */
-export function waitingItems(known = knownSessions()): Waiting[] {
+ *  the PhotoBridge sessions made from that same file (same path and content). want: only the pictures with that name (isNamed), each
+ *  with every check; the others are not looked at, because checking 100 of them takes over 10 s. */
+export function waitingItems(known = knownSessions(), want?: string): Waiting[] {
   const R = roots(), out: Waiting[] = [];
   const same = (file: string) => { let h: string | null = null; return known.filter((k) => k.s.prepared === file && (h ??= sha(file)) === (k.s.preparedSha ?? k.s.sourceSha ?? k.s.startArwSha)); };
   if (existsSync(R.manifest) && existsSync(R.activeEdits)) {
@@ -63,9 +66,10 @@ export function waitingItems(known = knownSessions()): Waiting[] {
     const byName = new Map<string, Entry[]>();
     for (const e of entries) { const n = (e.exportedFilename ?? e.originalFilename).toLowerCase(); if (files.has(n)) byName.set(n, [...(byName.get(n) ?? []), e]); }
     for (const [n, es] of byName) {
-      const file = path.join(R.activeEdits, files.get(n)!), e = es.at(-1)!, ext = path.extname(file).toLowerCase();
+      const file = path.join(R.activeEdits, files.get(n)!), e = es.at(-1)!, ext = path.extname(file).toLowerCase(), name = e.originalBasename ?? path.basename(e.originalFilename, path.extname(e.originalFilename));
+      if (want !== undefined && !isNamed({ name, file }, want)) continue;
       const flat = isFlat(file), bad = ext === '.nef' ? nefProblem(file) : flat ? flatProblem(file) : null, supported = (flat || ['.heic', '.heif', '.nef'].includes(ext)) && es.length === 1 && !bad;
-      out.push({ kind: 'photo', name: e.originalBasename ?? path.basename(e.originalFilename, path.extname(e.originalFilename)), file, preparedAt: e.exportedAt ?? birth(file), note: e.note ?? '',
+      out.push({ kind: 'photo', name, file, preparedAt: e.exportedAt ?? birth(file), note: e.note ?? '',
         original: e.originalFilename, where: path.basename(file), beside: namedAfter(R.activeEdits, e.originalBasename ?? path.basename(file, ext), path.basename(file)).filter((x) => !isVersionCopy(x)), supported, why: supported ? undefined : es.length > 1 ? `the Edit Queue lists it ${es.length} times` : bad ? bad.replace(/\.$/, '') : `${ext.slice(1).toUpperCase()} files are not supported yet`, sessions: supported ? same(file) : [] });
     }
   }
@@ -91,6 +95,7 @@ export function waitingItems(known = knownSessions()): Waiting[] {
     const work = path.join(R.handEdits, batch, 'work'); if (!existsSync(work)) continue;
     for (const n of readdirSync(work).filter((x) => !hidden(x) && path.extname(x).toLowerCase() === '.arw')) {
       const file = path.join(work, n), stem = path.basename(n, path.extname(n));
+      if (want !== undefined && !isNamed({ name: stem, file }, want)) continue;
       const xmp = readdirSync(work).find((x) => x.toLowerCase() === `${stem.toLowerCase()}.xmp`);
       if (!xmp) continue;
       const sessions = same(file);
@@ -137,8 +142,7 @@ export function resolve(asked: string): { item: Waiting | null; resume: Known | 
   // A session's own full name (a batch knows it) means only that session: no need to check everything that is waiting, which takes over 10 s with 100 exports.
   const exact = revise ? undefined : known.find((k) => k.name.toLowerCase() === want && k.state !== 'delivered' && k.state !== 'closed');
   if (exact) return { item: null, resume: exact };
-  const items = waitingItems(known);
-  const named = () => items.filter((w) => [w.name, path.basename(w.file, path.extname(w.file)), `${path.basename(path.dirname(path.dirname(w.file)))}/${w.name}`].some((n) => n.toLowerCase() === want));
+  const named = () => waitingItems(known, want);
   let matches = named(), start: Start | undefined;
   const chosen = matches.length ? null : chosenStart(want); // a picture really named so comes first
   if (chosen) { want = chosen.name; start = chosen.start; matches = named(); }

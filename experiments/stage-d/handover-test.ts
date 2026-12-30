@@ -51,6 +51,14 @@ try {
     const byName = tried('L3'), bySession = tried(ses.L3!); writeFileSync(J('Edit/manifest.json'), list);
     check('a batch photo is found by its session, without looking through what is waiting', bySession === ses.L3 && /^refused/.test(byName), `${bySession} / ${byName}`);
     check('… and the same one by its name', tried('L3') === ses.L3);
+    // By name, only the named photo is examined: another export that can't even be read doesn't matter.
+    const { waitingItems } = await import('./sitting.ts'), { nefProblem } = await import('./nef.ts'), other = J(`Edit/Active Edits/${W('L5')}.NEF`); chmodSync(other, 0);
+    let all = ''; try { waitingItems(); } catch (e) { all = (e as Error).message; }
+    check('a photo is found by its name without examining the others', /EACCES|permission/i.test(all) && tried('L3') === ses.L3 && tried(W('L3')) === ses.L3, all); chmodSync(other, 0o644);
+    check('… with the same details as in the whole list', JSON.stringify(waitingItems(undefined, 'l3')) === JSON.stringify(waitingItems().filter((w) => w.name === 'L3')));
+    const x = path.join(BASE, 'kind.NEF'); copyFileSync(path.join(SRC, 'L1.NEF'), x); chmodSync(x, 0o644); const first = nefProblem(x), again = nefProblem(x);
+    writeFileSync(x, await sharp({ create: { width: 40, height: 30, channels: 3, background: '#888' } }).tiff().toBuffer());
+    check('the remembered Nikon check notices that a file was replaced', first === null && again === null && /not a Nikon RAW file/.test(nefProblem(x) ?? ''), `${first} ${again} ${nefProblem(x)}`); rmSync(path.join(BASE, 'kind.NEF'));
   }
   // ---- Ted is back ----
   r = await call('batch_next', { current: 'none', ted_is_here: true });

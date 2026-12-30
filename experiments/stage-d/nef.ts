@@ -5,7 +5,7 @@
 //  - files turned in Nikon Transfer or Nikon Capture keep the turn only in Nikon's private data, which Camera Raw applies by itself;
 //  - ISO and lens are only in Nikon's private data.
 import { execFileSync } from 'node:child_process';
-import { closeSync, openSync, readSync } from 'node:fs';
+import { closeSync, openSync, readSync, statSync } from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
 
@@ -18,9 +18,12 @@ export function nefProblem(file: string): string | null {
   if (b[0] === 0xff && b[1] === 0xd8) return `${name} is a JPEG with a .NEF name, not a Nikon RAW file.`;
   const h = b.toString('hex');
   if (h !== '4d4d002a' && h !== '49492a00') return `${name} is not a Nikon RAW file, whatever its name says.`;
-  const e = JSON.parse(tool(['-j', '-FileType', '-Make', file]))[0];
+  const st = statSync(file), key = `${file}|${st.size}|${st.mtimeMs}|${st.ctimeMs}`; // asked for every waiting NEF, 0.1 s each: once per file and state of it
+  let e = kinds.get(key); if (!e) kinds.set(key, e = JSON.parse(tool(['-j', '-FileType', '-Make', file]))[0] as Kind);
   return e.FileType === 'NEF' && /nikon/i.test(e.Make ?? '') ? null : `${name} is ${e.FileType ?? 'an unknown kind of file'}, not a Nikon RAW file.`;
 }
+interface Kind { FileType?: string; Make?: string }
+const kinds = new Map<string, Kind>();
 
 export interface NefShape { frame: { width: number; height: number }; orientation0: number; hiddenTurns: number }
 /** The picture's size before orientation (confirmed by the first render), its orientation, and the turn hidden in Nikon's data. */
