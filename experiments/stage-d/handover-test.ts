@@ -45,6 +45,13 @@ try {
     check(`${n}: put away with the picture it will be shown from`, !r.err && k.held && !!k.kept && sha(k.kept.after) === k.kept.afterSha && k.kept.layers.includes('Lift - curves'), r.t);
   }
   check('nothing is open in Photoshop', (await docs()).length === 0);
+  { // The next photo is found by its session alone. With 100 exports waiting, looking through them and the library took 13 s for each photo.
+    const { resolve } = await import('./sitting.ts'), list = readFileSync(J('Edit/manifest.json')), tried = (n: string) => { try { return resolve(n).resume?.name ?? 'nothing'; } catch (e) { return `refused: ${(e as Error).message}`; } };
+    writeFileSync(J('Edit/manifest.json'), 'unreadable');
+    const byName = tried('L3'), bySession = tried(ses.L3!); writeFileSync(J('Edit/manifest.json'), list);
+    check('a batch photo is found by its session, without looking through what is waiting', bySession === ses.L3 && /^refused/.test(byName), `${bySession} / ${byName}`);
+    check('… and the same one by its name', tried('L3') === ses.L3);
+  }
   // ---- Ted is back ----
   r = await call('batch_next', { current: 'none', ted_is_here: true });
   check('the first photo: shown with its code, Photoshop not used', !r.err && /NEXT: L1/.test(r.t) && codeIn(r.t) === code.L1 && previews() === 3 - (/Original \(the original framing\)/.test(r.t) ? 0 : 1) && (await docs()).length === 0 && st().ps.parked, r.t);
@@ -56,6 +63,7 @@ try {
   r = await call('deliver', { approval_code: code.L1! }); times.push(r.ms);
   check('one step: delivered, import verified, next photo shown with its own code', !r.err && /Delivered \(each file/.test(r.t) && /IMPORT CHECK \(L1__\w+\): VERIFIED/.test(r.t) && /NEXT: L2/.test(r.t) && codeIn(r.t) === code.L2 && active() === ses.L2 && previews() >= 2 && r.images.length >= 2, r.t);
   check('… the import is exactly the approved JPEG, and the master PSD the one that was put away', existsSync(J('Media/Trip/.tedography-display', `L1__${jpg1.slice(0, 12)}.jpg`)) && st(ses.L1).delivered.files.find((f: any) => f.role === 'master PSD').sha === psd.L1);
+  { const { resolve } = await import('./sitting.ts'); let why = ''; try { resolve(ses.L1!); } catch (e) { why = (e as Error).message; } check('… a delivered session is still not handed out again by its session name', /was delivered|Nothing waiting matches/.test(why), why); }
   check('… nothing opened in Photoshop, and the first photo\'s working files cleared', (await docs()).length === 0 && !!st(ses.L1).tidied);
   check('… no word left of check_import or batch_next as the next thing to do', !/In this same turn, call check_import/.test(r.t) && !/in the same turn, call batch_next/.test(r.t), r.t);
   const log = readFileSync(path.join(T, 'log/calls.jsonl'), 'utf-8').trim().split('\n').map((l) => JSON.parse(l)).slice(-3); check('… and recorded as its three steps, the last under the new photo', log.map((x) => x.tool).join() === 'deliver,check_import,batch_next' && log[0].session === ses.L1 && log[2].session === ses.L2, JSON.stringify(log));

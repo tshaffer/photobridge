@@ -133,7 +133,11 @@ export function describeWaiting(current: { name: string; stem: string; state: Se
 export function resolve(asked: string): { item: Waiting | null; resume: Known | null; revise?: Known; start?: Start } {
   const again = /^\s*revise\s+(?=\S)/i, revise = again.test(asked), name = asked.replace(again, '');
   let want = name.trim().toLowerCase().replace(/\.(heic|heif|arw|nef|jpe?g|tiff?)$/, '');
-  const known = knownSessions(), items = waitingItems(known);
+  const known = knownSessions();
+  // A session's own full name (a batch knows it) means only that session: no need to check everything that is waiting, which takes over 10 s with 100 exports.
+  const exact = revise ? undefined : known.find((k) => k.name.toLowerCase() === want && k.state !== 'delivered' && k.state !== 'closed');
+  if (exact) return { item: null, resume: exact };
+  const items = waitingItems(known);
   const named = () => items.filter((w) => [w.name, path.basename(w.file, path.extname(w.file)), `${path.basename(path.dirname(path.dirname(w.file)))}/${w.name}`].some((n) => n.toLowerCase() === want));
   let matches = named(), start: Start | undefined;
   const chosen = matches.length ? null : chosenStart(want); // a picture really named so comes first
