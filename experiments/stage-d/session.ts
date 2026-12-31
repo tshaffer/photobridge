@@ -8,6 +8,7 @@ import sharp from 'sharp';
 import { APP, Blocked, Busy, Guard, q, Refused, type DocState } from './guard.ts';
 import { writeGradient, type Gradient } from './gradient.ts';
 import { evenEdge, matchCurves, polygonMask, rangeMask, readBase, readMask, typical, writeMask, type Base, type Polygon, type Range } from './tone.ts';
+import { nefShape } from './nef.ts';
 import { changeGeometry, delA, displayedSize, effectiveValue, fmt, framing, getA, getTop, keepAdobeColor, masksIn, readCrop, setA, setFrame, setLens, setTop, SLIDE_FRAME, SLIDERS, writeCrop } from './sidecar.ts';
 import { checkRemoval, REMOVE_JS, spotStroke, strokeData, type Spot } from './remove.ts';
 import { record, rows, TRIALS } from './store.ts';
@@ -456,8 +457,12 @@ export class Session {
     // Camera Raw ignores a sidecar silently (it does for JPEGs), so check that the settings and the crop took effect.
     const off = keys.filter((k) => { const want = getA(this.xml, `crs:${k}`); return want !== null && k !== 'ProcessVersion' && (Number.isNaN(Number(want)) ? eff[k] !== want : eff[k] === null || Math.abs(Number(eff[k]) - Number(want)) > 1e-6); });
     if (this.s.frameUnconfirmed && getA(this.xml, 'crs:HasCrop') !== 'True') { // a NEF's own size tags can be a few pixels off what Camera Raw makes of it
-      const o = readCrop(this.xml, this.orientation0).orientation, f = o >= 5 ? { width: r.h, height: r.w } : { width: r.w, height: r.h }, was = this.s.frame!;
-      if (Math.abs(f.width - was.width) <= 64 && Math.abs(f.height - was.height) <= 64) { this.s.frame = f; this.s.frameUnconfirmed = false; setFrame(f, this.s.hiddenTurns); this.save(); }
+      const o = readCrop(this.xml, this.orientation0).orientation, f = o >= 5 ? { width: r.h, height: r.w } : { width: r.w, height: r.h };
+      const near = (was: { width: number; height: number }) => Math.abs(f.width - was.width) <= 64 && Math.abs(f.height - was.height) <= 64;
+      // Not the size noted when the session was started? It may have been read wrongly then, so read the file again. The render must agree with that.
+      if (near(this.s.frame!) || (/\.nef$/i.test(this.s.arw) && near((await nefShape(this.s.arw)).frame))) {
+        if (!near(this.s.frame!)) record('fixes.jsonl', { session: this.s.name, fix: 'size read again from the NEF', was: this.s.frame, now: f });
+        this.s.frame = f; this.s.frameUnconfirmed = false; setFrame(f, this.s.hiddenTurns); this.save(); }
     }
     const size = displayedSize(readCrop(this.xml, this.orientation0));
     if (off.length || Math.abs(size.width - r.w) > 3 || Math.abs(size.height - r.h) > 3) throw new Problem(`Camera Raw did not apply PhotoBridge's settings to this picture (${off.length ? `${off.join(', ')} not in effect` : `it rendered ${r.w} × ${r.h} px, expected about ${Math.round(size.width)} × ${Math.round(size.height)}`}). Stop and tell Ted: Claude Code needs to look at this.`);

@@ -31,6 +31,17 @@ const call = async (n: string, a: object = {}) => { const r: any = await c.callT
 const small = (b: Buffer | string, w = 60, h = 60) => sharp(b).removeAlpha().toColourspace('srgb').resize(w, h, { fit: 'fill' }).raw().toBuffer();
 /** How different two pictures are, ignoring overall brightness and contrast. */
 const diff = async (a: Buffer | string, b: Buffer | string) => { const z = (x: Buffer) => { const v = [...x], m = v.reduce((p, q) => p + q, 0) / v.length, s = Math.sqrt(v.reduce((p, q) => p + (q - m) ** 2, 0) / v.length) || 1; return v.map((q) => (q - m) / s); }; const [p, q] = [z(await small(a)), z(await small(b))]; return Math.sqrt(p.reduce((s, v, i) => s + (v - q[i]!) ** 2, 0) / p.length); };
+/** The same for a JPEG that Capture NX cropped: the best match with any part of the picture that has its shape, and which part (in %). */
+const diffInside = async (picture: Buffer, cropped: Buffer) => {
+  const G = 24, z = (v: number[]) => { const m = v.reduce((p, q) => p + q, 0) / v.length, s = Math.sqrt(v.reduce((p, q) => p + (q - m) ** 2, 0) / v.length) || 1; return v.map((q) => (q - m) / s); };
+  const grey = async (b: Buffer, o: { width: number; height: number; fit: 'fill' | 'inside' }) => { const { data, info } = await sharp(b).removeAlpha().greyscale().resize(o).raw().toBuffer({ resolveWithObject: true }); return { w: info.width, h: info.height, v: Array.from({ length: info.width * info.height }, (_, i) => data[i * info.channels]!) }; };
+  const m = await sharp(cropped).metadata(), shape = m.width! / m.height!, t = z((await grey(cropped, { width: G, height: G, fit: 'fill' })).v), P = await grey(picture, { width: 240, height: 240, fit: 'inside' });
+  let best = { d: 9, part: '' };
+  for (let w = P.w; w >= P.w * 0.4; w -= 3) { const h = Math.round(w / shape); if (h > P.h) continue;
+    for (let y = 0; y <= P.h - h; y += 3) for (let x = 0; x <= P.w - w; x += 3) { const v: number[] = []; for (let a = 0; a < G; a++) for (let b = 0; b < G; b++) v.push(P.v[Math.floor(y + (a + 0.5) * h / G) * P.w + Math.floor(x + (b + 0.5) * w / G)]!);
+      const q = z(v), d = Math.sqrt(q.reduce((s, k, i) => s + (k - t[i]!) ** 2, 0) / q.length); if (d < best.d) best = { d, part: `${Math.round(100 * w / P.w)} × ${Math.round(100 * h / P.h)}% from ${Math.round(100 * x / P.w)}, ${Math.round(100 * y / P.h)}` }; } }
+  return best;
+};
 const mean = async (b: Buffer) => (await sharp(b).stats()).channels.slice(0, 3).map((x) => x.mean) as [number, number, number];
 
 // Finding the library's JPEG: the same name, another name with the same number and time, and none.
@@ -53,8 +64,10 @@ for (const n of names) {
   const inside = execFileSync('/usr/local/bin/exiftool', ['-b', '-JpgFromRaw', src], { encoding: 'buffer', maxBuffer: 1 << 26 });
   const im = await sharp(inside).metadata(), turn = shape.hiddenTurns && im.height! > im.width! ? 0 : deg; // Nikon Transfer turned some of the JPEGs inside too
   const p0 = (await call('preview_whole', { long_edge: 1000 })).img!, { width: W0, height: H0 } = await sharp(p0).metadata() as { width: number; height: number };
-  const score = []; for (const x of [0, 90, 180, 270]) score.push(await diff(p0, await sharp(await sharp(inside).rotate(turn + x).toBuffer()).toBuffer()));
-  check('upright, not turned twice', score[0] === Math.min(...score) && score[0]! < 0.5, score.map((x) => x.toFixed(2)).join(' '));
+  const reshaped = Math.abs(Math.max(im.width!, im.height!) / Math.min(im.width!, im.height!) - 3008 / 2000) > 0.03 && im.width! > 1000; // Capture NX's cropped version (N1 to N3): it matches a part of the picture
+  const score: number[] = []; let part = ''; for (const x of [0, 90, 180, 270]) { const o = await sharp(inside).rotate(turn + x).toBuffer(); if (!reshaped) { score.push(await diff(p0, o)); continue; } const y = await diffInside(p0, o); score.push(y.d); if (!x) part = ` inside ${y.part}`; }
+  if (reshaped) await sharp(p0).toFile(path.join(BASE, `${n}-render.jpg`));
+  check('upright, not turned twice', score[0] === Math.min(...score) && score[0]! < 0.5, score.map((x) => x.toFixed(2)).join(' ') + part);
   check('portrait or landscape as expected', (deg % 180 === 90) === (H0 > W0), `${W0} × ${H0}`);
   // 2. Settings.
   const b0 = await mean(p0);
